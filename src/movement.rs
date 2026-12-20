@@ -208,11 +208,15 @@ where
         self.angular_velocity()
     }
 
-    /// Check if new data is available.
+    /// Check if new acceleration and gyroscope data are both available.
+    ///
+    /// Matches `available()` in the Arduino_Modulino library, which requires
+    /// `accelerationAvailable() && gyroscopeAvailable()`. If only one of the two has a fresh
+    /// sample, this returns `false`.
     pub fn data_ready(&mut self) -> Result<bool, E> {
         let status = self.device.read_reg(LSM6DSOX_STATUS_REG)?;
-        // Check XLDA (bit 0) or GDA (bit 1)
-        Ok((status & 0x03) != 0)
+        // XLDA (bit 0) and GDA (bit 1) must both be set
+        Ok((status & 0x03) == 0x03)
     }
 
     /// Release the I2C bus.

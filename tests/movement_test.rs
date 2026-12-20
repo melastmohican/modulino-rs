@@ -73,3 +73,19 @@ fn test_movement_gyro_scale_2000dps() {
     assert_eq!(gyro.z, 0.0);
     movement.release().done();
 }
+
+#[test]
+fn test_movement_data_ready_needs_accel_and_gyro() {
+    let addr = 0x6A;
+    let mut expectations = init_transactions(addr, 0x6C);
+    // STATUS_REG (0x1E): neither, XLDA only, GDA only, both (other bits are ignored)
+    for status in [0x00, 0x01, 0x02, 0x07] {
+        expectations.push(I2cTransaction::write_read(addr, vec![0x1E], vec![status]));
+    }
+    let mut movement = Movement::new(I2cMock::new(&expectations)).unwrap();
+    assert!(!movement.data_ready().unwrap());
+    assert!(!movement.data_ready().unwrap());
+    assert!(!movement.data_ready().unwrap());
+    assert!(movement.data_ready().unwrap());
+    movement.release().done();
+}
