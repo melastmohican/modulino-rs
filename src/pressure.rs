@@ -79,7 +79,11 @@ where
         Ok(())
     }
 
-    /// Read atmospheric pressure in hPa.
+    /// Read atmospheric pressure in kPa.
+    ///
+    /// Matches `getPressure()` in the Arduino_Modulino library, which returns kPa (the
+    /// Arduino_LPS22HB default unit). Use [`pressure_hpa`](Self::pressure_hpa) for hPa
+    /// (millibar), the unit most altitude and weather formulas expect.
     pub fn pressure(&mut self) -> Result<f32, E> {
         let mut buf = [0u8; 3];
         self.i2c
@@ -87,8 +91,16 @@ where
             .map_err(Error::I2c)?;
 
         let raw = (buf[0] as u32) | ((buf[1] as u32) << 8) | ((buf[2] as u32) << 16);
-        // Sensitivity is 4096 LSB/hPa
-        Ok(raw as f32 / 4096.0)
+        // Sensitivity is 4096 LSB/hPa, which is 40960 LSB/kPa
+        Ok(raw as f32 / 40960.0)
+    }
+
+    /// Read atmospheric pressure in hPa (millibar).
+    ///
+    /// Same reading as [`pressure`](Self::pressure) multiplied by 10. Not in the Arduino
+    /// library; added so callers need no manual conversion.
+    pub fn pressure_hpa(&mut self) -> Result<f32, E> {
+        Ok(self.pressure()? * 10.0)
     }
 
     /// Read ambient temperature in degrees Celsius.

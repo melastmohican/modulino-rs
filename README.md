@@ -230,8 +230,12 @@ use modulino::Pressure;
 
 let mut pressure = Pressure::new(i2c);
 
-// Read atmospheric pressure in hPa
-let hpa = pressure.pressure()?;
+// Read atmospheric pressure in kPa (as the Arduino library does)
+let kpa = pressure.pressure()?;
+println!("Pressure: {:.2} kPa", kpa);
+
+// Or in hPa (millibar), for altitude and weather formulas
+let hpa = pressure.pressure_hpa()?;
 println!("Pressure: {:.1} hPa", hpa);
 
 // Read ambient temperature
