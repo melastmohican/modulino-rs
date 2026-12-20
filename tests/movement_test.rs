@@ -1,19 +1,75 @@
 use embedded_hal_mock::eh1::i2c::{Mock as I2cMock, Transaction as I2cTransaction};
-use modulino::Movement;
+use modulino::{Error, Movement};
+
+/// Register writes of Arduino_LSM6DSOX `begin()`, in order (LSM6DSOX.cpp:88-98).
+fn init_transactions(addr: u8, who_am_i: u8) -> Vec<I2cTransaction> {
+    vec![
+        I2cTransaction::write_read(addr, vec![0x0F], vec![who_am_i]),
+        I2cTransaction::write(addr, vec![0x11, 0x4C]), // CTRL2_G: 104 Hz, 2000 dps
+        I2cTransaction::write(addr, vec![0x10, 0x4A]), // CTRL1_XL: 104 Hz, 4 g
+        I2cTransaction::write(addr, vec![0x16, 0x00]), // CTRL7_G
+        I2cTransaction::write(addr, vec![0x17, 0x09]), // CTRL8_XL
+    ]
+}
 
 #[test]
-fn test_movement_imu() {
+fn test_movement_init_writes_arduino_config() {
     let addr = 0x6A;
-    let expectations = [
-        I2cTransaction::write_read(addr, vec![0x0F], vec![0x6C]),
-        I2cTransaction::write(addr, vec![0x12, 0x01]),
-        I2cTransaction::write(addr, vec![0x10, 0x40]),
-        I2cTransaction::write(addr, vec![0x11, 0x40]),
-        I2cTransaction::write(addr, vec![0x12, 0x44]),
-        I2cTransaction::write_read(addr, vec![0x28], vec![0x00, 0x00, 0x00, 0x00, 0x09, 0x40]),
-    ];
+    let expectations = init_transactions(addr, 0x6C);
+    let movement = Movement::new(I2cMock::new(&expectations)).unwrap();
+    movement.release().done();
+}
+
+#[test]
+fn test_movement_accepts_who_am_i_0x69() {
+    let addr = 0x6A;
+    let expectations = init_transactions(addr, 0x69);
+    let movement = Movement::new(I2cMock::new(&expectations)).unwrap();
+    movement.release().done();
+}
+
+#[test]
+fn test_movement_rejects_unknown_who_am_i() {
+    let addr = 0x6A;
+    let expectations = [I2cTransaction::write_read(addr, vec![0x0F], vec![0x00])];
+    let mut i2c = I2cMock::new(&expectations);
+    let result = Movement::new(i2c.clone());
+    assert!(matches!(result, Err(Error::DeviceNotFound)));
+    i2c.done();
+}
+
+#[test]
+fn test_movement_acceleration_scale_4g() {
+    let addr = 0x6A;
+    let mut expectations = init_transactions(addr, 0x6C);
+    // raw 0x4000 = 16384 -> 16384 * 4 / 32768 = 2 g on X; Y = -0x4000 -> -2 g; Z = 0x2000 -> 1 g
+    expectations.push(I2cTransaction::write_read(
+        addr,
+        vec![0x28],
+        vec![0x00, 0x40, 0x00, 0xC0, 0x00, 0x20],
+    ));
     let mut movement = Movement::new(I2cMock::new(&expectations)).unwrap();
     let accel = movement.acceleration().unwrap();
-    assert!((accel.z - 1.0).abs() < 0.01);
+    assert_eq!(accel.x, 2.0);
+    assert_eq!(accel.y, -2.0);
+    assert_eq!(accel.z, 1.0);
+    movement.release().done();
+}
+
+#[test]
+fn test_movement_gyro_scale_2000dps() {
+    let addr = 0x6A;
+    let mut expectations = init_transactions(addr, 0x6C);
+    // raw 0x4000 = 16384 -> 16384 * 2000 / 32768 = 1000 dps on X; Y = 0x0100 = 256 -> 15.625 dps
+    expectations.push(I2cTransaction::write_read(
+        addr,
+        vec![0x22],
+        vec![0x00, 0x40, 0x00, 0x01, 0x00, 0x00],
+    ));
+    let mut movement = Movement::new(I2cMock::new(&expectations)).unwrap();
+    let gyro = movement.angular_velocity().unwrap();
+    assert_eq!(gyro.x, 1000.0);
+    assert_eq!(gyro.y, 15.625);
+    assert_eq!(gyro.z, 0.0);
     movement.release().done();
 }

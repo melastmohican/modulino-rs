@@ -12,13 +12,30 @@ use embedded_hal::i2c::I2c;
 // LSM6DSOX register addresses
 const LSM6DSOX_CTRL1_XL: u8 = 0x10;
 const LSM6DSOX_CTRL2_G: u8 = 0x11;
-const LSM6DSOX_CTRL3_C: u8 = 0x12;
+const LSM6DSOX_CTRL7_G: u8 = 0x16;
+const LSM6DSOX_CTRL8_XL: u8 = 0x17;
 const LSM6DSOX_STATUS_REG: u8 = 0x1E;
 const LSM6DSOX_OUTX_L_G: u8 = 0x22;
 const LSM6DSOX_OUTX_L_A: u8 = 0x28;
 const LSM6DSOX_WHO_AM_I: u8 = 0x0F;
 
-const LSM6DSOX_WHO_AM_I_VALUE: u8 = 0x6C;
+/// WHO_AM_I values accepted by Arduino_LSM6DSOX `begin()`.
+const LSM6DSOX_WHO_AM_I_VALUES: [u8; 2] = [0x6C, 0x69];
+
+// Configuration written by Arduino_LSM6DSOX `begin()` (LSM6DSOX.cpp:88-98).
+/// CTRL2_G: gyroscope 104 Hz, 2000 dps.
+const GYRO_CONFIG: u8 = 0x4C;
+/// CTRL1_XL: accelerometer 104 Hz, +-4 g, ODR/4 low-pass filter.
+const ACCEL_CONFIG: u8 = 0x4A;
+/// CTRL7_G: gyroscope high-performance mode.
+const CTRL7_G_CONFIG: u8 = 0x00;
+/// CTRL8_XL: accelerometer ODR/4 low-pass filter.
+const CTRL8_XL_CONFIG: u8 = 0x09;
+
+/// Full-scale range of the accelerometer in g (`raw * 4 / 32768`).
+const ACCEL_FULL_SCALE_G: f32 = 4.0;
+/// Full-scale range of the gyroscope in dps (`raw * 2000 / 32768`).
+const GYRO_FULL_SCALE_DPS: f32 = 2000.0;
 
 /// 3-axis measurement values.
 #[derive(Debug, Clone, Copy, Default)]
@@ -75,8 +92,6 @@ impl From<MovementValues> for (f32, f32, f32) {
 /// ```
 pub struct Movement<I2C> {
     device: I2cDevice<I2C>,
-    accel_sensitivity: f32,
-    gyro_sensitivity: f32,
 }
 
 impl<I2C, E> Movement<I2C>
@@ -112,13 +127,11 @@ where
     pub fn new_with_address(i2c: I2C, address: u8) -> Result<Self, E> {
         let mut movement = Self {
             device: I2cDevice::new(i2c, address),
-            accel_sensitivity: 0.061, // mg/LSB at ±2g
-            gyro_sensitivity: 8.75,   // mdps/LSB at ±250dps
         };
 
         // Verify device identity
         let who_am_i = movement.device.read_reg(LSM6DSOX_WHO_AM_I)?;
-        if who_am_i != LSM6DSOX_WHO_AM_I_VALUE {
+        if !LSM6DSOX_WHO_AM_I_VALUES.contains(&who_am_i) {
             return Err(Error::DeviceNotFound);
         }
 
@@ -133,30 +146,21 @@ where
         self.device.address
     }
 
-    /// Initialize the sensor with default settings.
+    /// Initialize the sensor with the same settings as the Arduino library.
+    ///
+    /// Gyroscope 104 Hz at 2000 dps, accelerometer 104 Hz at +-4 g. No software reset is
+    /// issued, matching Arduino_LSM6DSOX `begin()`.
     fn init(&mut self) -> Result<(), E> {
-        // Software reset
-        self.device.write_reg(LSM6DSOX_CTRL3_C, 0x01)?;
-
-        // Wait for reset (in a real implementation, add delay here)
-
-        // Configure accelerometer: 104 Hz, ±2g
-        self.device.write_reg(LSM6DSOX_CTRL1_XL, 0x40)?;
-        self.accel_sensitivity = 0.061; // mg/LSB at ±2g
-
-        // Configure gyroscope: 104 Hz, ±250 dps
-        self.device.write_reg(LSM6DSOX_CTRL2_G, 0x40)?;
-        self.gyro_sensitivity = 8.75; // mdps/LSB at ±250dps
-
-        // Enable BDU (Block Data Update)
-        self.device.write_reg(LSM6DSOX_CTRL3_C, 0x44)?;
-
+        self.device.write_reg(LSM6DSOX_CTRL2_G, GYRO_CONFIG)?;
+        self.device.write_reg(LSM6DSOX_CTRL1_XL, ACCEL_CONFIG)?;
+        self.device.write_reg(LSM6DSOX_CTRL7_G, CTRL7_G_CONFIG)?;
+        self.device.write_reg(LSM6DSOX_CTRL8_XL, CTRL8_XL_CONFIG)?;
         Ok(())
     }
 
     /// Read acceleration values.
     ///
-    /// Returns acceleration in g (gravitational units).
+    /// Returns acceleration in g (gravitational units), full scale +-4 g.
     pub fn acceleration(&mut self) -> Result<MovementValues, E> {
         let mut buf = [0u8; 6];
         self.device.read_regs(LSM6DSOX_OUTX_L_A, &mut buf)?;
@@ -165,12 +169,11 @@ where
         let y_raw = i16::from_le_bytes([buf[2], buf[3]]);
         let z_raw = i16::from_le_bytes([buf[4], buf[5]]);
 
-        // Convert to g
-        let scale = self.accel_sensitivity / 1000.0;
+        // Convert to g, as `raw * 4 / 32768`
         Ok(MovementValues {
-            x: x_raw as f32 * scale,
-            y: y_raw as f32 * scale,
-            z: z_raw as f32 * scale,
+            x: x_raw as f32 * ACCEL_FULL_SCALE_G / 32768.0,
+            y: y_raw as f32 * ACCEL_FULL_SCALE_G / 32768.0,
+            z: z_raw as f32 * ACCEL_FULL_SCALE_G / 32768.0,
         })
     }
 
@@ -183,7 +186,7 @@ where
 
     /// Read angular velocity (gyroscope) values.
     ///
-    /// Returns angular velocity in degrees per second (dps).
+    /// Returns angular velocity in degrees per second (dps), full scale +-2000 dps.
     pub fn angular_velocity(&mut self) -> Result<MovementValues, E> {
         let mut buf = [0u8; 6];
         self.device.read_regs(LSM6DSOX_OUTX_L_G, &mut buf)?;
@@ -192,12 +195,11 @@ where
         let y_raw = i16::from_le_bytes([buf[2], buf[3]]);
         let z_raw = i16::from_le_bytes([buf[4], buf[5]]);
 
-        // Convert to dps
-        let scale = self.gyro_sensitivity / 1000.0;
+        // Convert to dps, as `raw * 2000 / 32768`
         Ok(MovementValues {
-            x: x_raw as f32 * scale,
-            y: y_raw as f32 * scale,
-            z: z_raw as f32 * scale,
+            x: x_raw as f32 * GYRO_FULL_SCALE_DPS / 32768.0,
+            y: y_raw as f32 * GYRO_FULL_SCALE_DPS / 32768.0,
+            z: z_raw as f32 * GYRO_FULL_SCALE_DPS / 32768.0,
         })
     }
 
