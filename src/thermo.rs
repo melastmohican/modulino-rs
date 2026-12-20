@@ -12,12 +12,15 @@
 //!
 //! # Detection
 //!
-//! Like `begin()` in the Arduino_Modulino library, `new` first probes `0x44` (an empty write
-//! that must be ACKed), then `0x45`. At `0x44` the library assumes an HS3003. This driver
-//! checks instead, because a V2 board jumpered to `0x44` would otherwise be misread: it sends
-//! the SHT3x "read status" command (`0xF32D`) and treats the chip as an SHT3x only if the
-//! reply is a valid 16-bit status word with a correct CRC-8 and all reserved status bits
-//! zero. Any error or any other reply means HS3003.
+//! Like `begin()` in the Arduino_Modulino library, `new` looks at `0x44` first, then `0x45`.
+//! At `0x44` the library assumes an HS3003. This driver checks instead, because a V2 board
+//! jumpered to `0x44` would otherwise be misread: it sends the SHT3x "read status" command
+//! (`0xF32D`) and treats the chip as an SHT3x only if the reply is a valid 16-bit status word
+//! with a correct CRC-8 and all reserved status bits zero. Otherwise a 1-byte read that gets
+//! ACKed means HS3003. At `0x45` any reply to the status command means SHT3x.
+//!
+//! Presence is always tested with a **read**, never a zero-length write: `rp235x-hal` rejects
+//! empty writes, and it reports `Ok` for a short write even when nothing ACKs it.
 //!
 //! Unlike the Arduino library, no soft reset is sent to the SHT3x (this driver has no delay
 //! provider at construction time).
@@ -115,13 +118,15 @@ fn sht3x_crc8(data: &[u8]) -> u8 {
 ///
 /// # Detection
 ///
-/// Like `begin()` in the Arduino_Modulino library, `new` first probes `0x44` (an empty write
-/// that must be ACKed), then `0x45`. At `0x44` the library assumes an HS3003. This driver
-/// checks instead, because a V2 board jumpered to `0x44` would otherwise be misread: it sends
-/// the SHT3x "read status" command (`0xF32D`) and treats the chip as an SHT3x only if the
-/// reply is a 16-bit status word with a correct CRC-8 and all reserved status bits zero. Any
-/// error or any other reply means HS3003. No soft reset is sent to the SHT3x (there is no
-/// delay provider at construction time), unlike the Arduino library.
+/// Like `begin()` in the Arduino_Modulino library, `new` looks at `0x44` first, then `0x45`.
+/// At `0x44` the library assumes an HS3003. This driver checks instead, because a V2 board
+/// jumpered to `0x44` would otherwise be misread: it sends the SHT3x "read status" command
+/// (`0xF32D`) and treats the chip as an SHT3x only if the reply is a 16-bit status word with a
+/// correct CRC-8 and all reserved status bits zero. Otherwise a 1-byte read that gets ACKed
+/// means HS3003. At `0x45` any reply to the status command means SHT3x. Presence is tested
+/// with reads, not empty writes, which some HALs (`rp235x-hal`) reject or mis-report. No soft
+/// reset is sent to the SHT3x (there is no delay provider at construction time), unlike the
+/// Arduino library.
 ///
 /// > [!WARNING]
 /// > **EXPERIMENTAL**: the SHT3x (V2) path has NOT been tested on physical hardware, and the
@@ -151,71 +156,56 @@ where
 {
     /// Create a new Thermo instance, detecting the board revision.
     ///
-    /// Probes `0x44`, then `0x45`. Returns [`Error::DeviceNotFound`] if neither ACKs.
+    /// Looks at `0x44`, then `0x45`. Returns [`Error::DeviceNotFound`] if nothing answers.
     pub fn new(mut i2c: I2C) -> Result<Self, E> {
-        if probe(&mut i2c, addresses::THERMO) {
-            let variant = identify_at_primary(&mut i2c);
-            return Ok(Self {
+        match detect(&mut i2c) {
+            Some((address, variant)) => Ok(Self {
                 i2c,
-                address: addresses::THERMO,
+                address,
                 variant,
-            });
+            }),
+            None => Err(Error::DeviceNotFound),
         }
-        if probe(&mut i2c, addresses::THERMO_V2) {
-            return Ok(Self {
-                i2c,
-                address: addresses::THERMO_V2,
-                variant: ThermoVariant::Sht3x,
-            });
-        }
-        Err(Error::DeviceNotFound)
     }
 
     /// Create a new Thermo instance at an explicit address.
     ///
     /// Accepts `0x44` or `0x45` and returns [`Error::InvalidParameter`] for any other address.
     /// The chip is still identified by protocol at `0x44`; `0x45` is always an SHT3x. Returns
-    /// [`Error::DeviceNotFound`] if the address does not ACK.
+    /// [`Error::DeviceNotFound`] if nothing answers at the address.
     pub fn new_with_address(mut i2c: I2C, address: u8) -> Result<Self, E> {
         let variant = match address {
-            a if a == addresses::THERMO => {
-                if !probe(&mut i2c, address) {
-                    return Err(Error::DeviceNotFound);
-                }
-                identify_at_primary(&mut i2c)
-            }
+            a if a == addresses::THERMO => detect_at_primary(&mut i2c),
             a if a == addresses::THERMO_V2 => {
-                if !probe(&mut i2c, address) {
-                    return Err(Error::DeviceNotFound);
+                if is_sht3x(&mut i2c, address, false) {
+                    Some(ThermoVariant::Sht3x)
+                } else {
+                    None
                 }
-                ThermoVariant::Sht3x
             }
             _ => return Err(Error::InvalidParameter),
         };
-        Ok(Self {
-            i2c,
-            address,
-            variant,
-        })
+        match variant {
+            Some(variant) => Ok(Self {
+                i2c,
+                address,
+                variant,
+            }),
+            None => Err(Error::DeviceNotFound),
+        }
     }
 
     /// Discover if a Thermo module is connected.
     ///
-    /// Probes `0x44` (V1, or V2 jumpered) then `0x45` (V2) and returns the first address that
-    /// ACKs.
+    /// Returns the address (`0x44` or `0x45`) where a sensor answers, using the same detection
+    /// as [`Thermo::new`].
     ///
     /// > [!WARNING]
     /// > **EXPERIMENTAL**: This feature is a work-in-progress and has NOT yet been tested on physical hardware.
     pub fn discover(i2c: &mut I2C) -> Result<u8, E> {
-        let addresses = [addresses::THERMO, addresses::THERMO_V2];
-        for &addr in &addresses {
-            if i2c.write(addr, &[]).is_ok() {
-                return Ok(addr);
-            }
-        }
-        i2c.write(addresses[0], &[])
-            .map(|_| addresses[0])
-            .map_err(Error::I2c)
+        detect(i2c)
+            .map(|(address, _)| address)
+            .ok_or(Error::DeviceNotFound)
     }
 
     /// Get the I2C address the sensor was found at (`0x44` or `0x45`).
@@ -299,29 +289,46 @@ where
     }
 }
 
-/// An empty write that ACKs means a device is present (Arduino: `endTransmission() == 0`).
-fn probe<I2C: I2c>(i2c: &mut I2C, address: u8) -> bool {
-    i2c.write(address, &[]).is_ok()
+/// Find the sensor: `0x44` (HS3003, or an SHT3x jumpered there), then `0x45` (SHT3x).
+fn detect<I2C: I2c>(i2c: &mut I2C) -> Option<(u8, ThermoVariant)> {
+    if let Some(variant) = detect_at_primary(i2c) {
+        return Some((addresses::THERMO, variant));
+    }
+    if is_sht3x(i2c, addresses::THERMO_V2, false) {
+        return Some((addresses::THERMO_V2, ThermoVariant::Sht3x));
+    }
+    None
 }
 
-/// Decide which chip answers at `0x44` by sending the SHT3x status command.
-///
-/// SHT3x only if the reply is a status word with a valid CRC and zero reserved bits. Any
-/// I2C error or other reply means HS3003. Never fails, so an HS3003 that rejects the command
-/// is still used as before.
-fn identify_at_primary<I2C: I2c>(i2c: &mut I2C) -> ThermoVariant {
-    let address = addresses::THERMO;
-    if i2c.write(address, &SHT3X_CMD_READ_STATUS).is_err() {
-        return ThermoVariant::Hs3003;
+/// Decide what answers at `0x44`: an SHT3x if it returns a valid status word, otherwise an
+/// HS3003 if a 1-byte read is ACKed, otherwise nothing.
+fn detect_at_primary<I2C: I2c>(i2c: &mut I2C) -> Option<ThermoVariant> {
+    if is_sht3x(i2c, addresses::THERMO, true) {
+        return Some(ThermoVariant::Sht3x);
     }
+    // An HS3003 ACKs a read at any time and returns its last measurement.
+    let mut byte = [0u8; 1];
+    if i2c.read(addresses::THERMO, &mut byte).is_ok() {
+        return Some(ThermoVariant::Hs3003);
+    }
+    None
+}
+
+/// Send the SHT3x status command and read the reply.
+///
+/// The write result is ignored on purpose: some HALs report `Ok` for a write nothing ACKed, and
+/// a real failure shows up as a NACK on the read anyway. With `strict` the reply must be a status
+/// word with a valid CRC and zero reserved bits (so HS3003 data cannot pass by chance, about
+/// 1 time in 256 with the CRC alone); without it any ACKed reply counts.
+fn is_sht3x<I2C: I2c>(i2c: &mut I2C, address: u8, strict: bool) -> bool {
+    let _ = i2c.write(address, &SHT3X_CMD_READ_STATUS);
     let mut buf = [0u8; 3];
     if i2c.read(address, &mut buf).is_err() {
-        return ThermoVariant::Hs3003;
+        return false;
+    }
+    if !strict {
+        return true;
     }
     let status = u16::from_be_bytes([buf[0], buf[1]]);
-    if sht3x_crc8(&buf[0..2]) == buf[2] && status & SHT3X_STATUS_RESERVED_MASK == 0 {
-        ThermoVariant::Sht3x
-    } else {
-        ThermoVariant::Hs3003
-    }
+    sht3x_crc8(&buf[0..2]) == buf[2] && status & SHT3X_STATUS_RESERVED_MASK == 0
 }
