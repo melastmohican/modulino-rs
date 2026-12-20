@@ -9,6 +9,7 @@ use embedded_hal::i2c::I2c;
 // VL53L4CD Register Addresses
 const VL53L4CD_SYSTEM_START: u16 = 0x0087;
 const VL53L4CD_RESULT_RANGE_STATUS: u16 = 0x0089;
+const VL53L4CD_RESULT_SPAD_NB: u16 = 0x008C;
 const VL53L4CD_RESULT_FINAL_CROSSTALK_CORRECTED_RANGE_MM_SD0: u16 = 0x0096;
 const VL53L4CD_SYSTEM_INTERRUPT_CLEAR: u16 = 0x0086;
 const VL53L4CD_GPIO_HV_MUX_CTRL: u16 = 0x0030;
@@ -28,6 +29,12 @@ const VL53L4CD_DEFAULT_CONFIGURATION: [u8; 91] = [
     0x00, 0x0f, 0x89, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x07, 0x05, 0x06, 0x06, 0x00,
     0x00, 0x02, 0xc7, 0xff, 0x9B, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00,
 ];
+
+/// Raw `RESULT_RANGE_STATUS` value (low 5 bits) that the VL53L4CD API maps to status 0, "range valid".
+///
+/// `VL53L4CD_GetResult` translates the raw register through a 24-entry table (`status_rtn`);
+/// only raw value 9 maps to 0. Every other raw value is an error or warning status.
+const VL53L4CD_RANGE_VALID_RAW: u8 = 9;
 
 /// Driver for the Modulino Distance module.
 pub struct Distance<I2C> {
@@ -191,20 +198,35 @@ where
         Ok(())
     }
 
-    /// Read the distance measurement.
+    /// Read the distance measurement in millimetres.
+    ///
+    /// Returns `None` when the sensor reports an invalid range, as the Arduino_Modulino
+    /// library does (it sets the distance to NaN). A reading is invalid when:
+    ///
+    /// - the raw range status is not 9, the only raw value the VL53L4CD API maps to
+    ///   "range valid" (status 0), or
+    /// - the number of SPADs used is 0 (the API then forces its status to 255).
+    ///
+    /// Use [`read_range_status`](Self::read_range_status) to see why a reading was rejected.
+    /// The interrupt is cleared in every case.
     pub fn read_distance(&mut self) -> Result<Option<u16>, E> {
-        let status = self.device.read_reg16_u8(VL53L4CD_RESULT_RANGE_STATUS)?;
-        let _range_status = status & 0x1F;
+        let status = self.device.read_reg16_u8(VL53L4CD_RESULT_RANGE_STATUS)? & 0x1F;
+        let spad_nb = self.device.read_reg16_u16(VL53L4CD_RESULT_SPAD_NB)?;
         let distance = self
             .device
             .read_reg16_u16(VL53L4CD_RESULT_FINAL_CROSSTALK_CORRECTED_RANGE_MM_SD0)?;
         self.clear_interrupt()?;
 
-        // Return measurement regardless of status for debug visibility
+        if status != VL53L4CD_RANGE_VALID_RAW || spad_nb / 256 == 0 {
+            return Ok(None);
+        }
         Ok(Some(distance))
     }
 
-    /// Publicly expose range status for debugging.
+    /// Read the raw range status (low 5 bits of `RESULT_RANGE_STATUS`) for debugging.
+    ///
+    /// This is the register value, not the mapped status from the ST API. A valid range
+    /// reads as 9 here (status 0 after the API's translation table).
     pub fn read_range_status(&mut self) -> Result<u8, E> {
         let status = self.device.read_reg16_u8(VL53L4CD_RESULT_RANGE_STATUS)?;
         Ok(status & 0x1F)
