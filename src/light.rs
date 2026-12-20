@@ -92,8 +92,8 @@ impl ColorName {
         let saturation = match s {
             s if s < 20.0 => Some("VERY PALE"),
             s if s < 40.0 => Some("PALE"),
-            s if s > 95.0 => Some("VERY VIVID"),
-            s if s > 80.0 => Some("VIVID"),
+            s if s > 80.0 => Some("VERY VIVID"),
+            s if s > 60.0 => Some("VIVID"),
             _ => None,
         };
 
@@ -493,6 +493,47 @@ mod tests {
         // Black
         let cn = ColorName::from_rgb(10, 10, 10);
         assert_eq!(cn.base, "BLACK");
+    }
+
+    /// Red-hued color at lightness 50% and the given saturation (percent).
+    fn red_with_saturation(sat_percent: f32) -> (u32, u32, u32) {
+        let s = sat_percent / 100.0;
+        let r = ((1.0 + s) / 2.0 * 65534.0) as u32;
+        let gb = ((1.0 - s) / 2.0 * 65534.0) as u32;
+        (r, gb, gb)
+    }
+
+    #[test]
+    fn test_color_name_saturation_cutoffs_match_arduino() {
+        // Arduino_Modulino Modulino.h:861-864: s > 80 VERY VIVID, s > 60 VIVID.
+        for (sat, expected) in [
+            (59.0, None),
+            (61.0, Some("VIVID")),
+            (79.0, Some("VIVID")),
+            (81.0, Some("VERY VIVID")),
+            (97.0, Some("VERY VIVID")),
+        ] {
+            let (r, g, b) = red_with_saturation(sat);
+            let (_, measured, l) = rgb_to_hsl(r, g, b);
+            assert!(
+                (measured - sat).abs() < 0.1,
+                "built s={measured}, wanted {sat}"
+            );
+            assert!((l - 50.0).abs() < 0.1);
+
+            let cn = ColorName::from_rgb(r, g, b);
+            assert_eq!(cn.base, "RED");
+            assert_eq!(cn.saturation, expected, "saturation {sat}");
+        }
+    }
+
+    #[test]
+    fn test_color_name_display_with_new_cutoffs() {
+        let (r, g, b) = red_with_saturation(70.0);
+        assert_eq!(
+            std::format!("{}", ColorName::from_rgb(r, g, b)),
+            "VIVID RED"
+        );
     }
 
     #[test]
