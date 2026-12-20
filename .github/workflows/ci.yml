@@ -8,6 +8,9 @@ on:
       - "**/README.md"
   pull_request:
   workflow_dispatch:
+  # Lets release.yml run this exact matrix against the tagged commit and gate
+  # publishing on it passing.
+  workflow_call:
 
 env:
   CARGO_TERM_COLOR: always
