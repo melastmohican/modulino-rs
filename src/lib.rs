@@ -10,7 +10,7 @@
 //! - [`Distance`] - Time-of-Flight distance sensor (VL53L4CD)
 //! - [`Movement`] - IMU module (LSM6DSOX accelerometer/gyroscope)
 //! - [`Knob`] - Rotary encoder with button
-//! - [`Thermo`] - Temperature and humidity sensor (wraps [`hs3003`](https://crates.io/crates/hs3003) crate)
+//! - [`Thermo`] - Temperature and humidity sensor (HS3003 on V1 boards, SHT3x on V2, auto-detected)
 //! - [`Joystick`] - Analog joystick with button
 //! - [`LatchRelay`] - Latching relay module
 //! - [`Vibro`] - Vibration motor module
@@ -84,7 +84,7 @@ pub use movement::{Movement, MovementValues};
 pub use opto_relay::OptoRelay;
 pub use pixels::Pixels;
 pub use pressure::Pressure;
-pub use thermo::{Hs3003Error, Thermo, ThermoMeasurement};
+pub use thermo::{Hs3003Error, Thermo, ThermoMeasurement, ThermoVariant};
 pub use vibro::{PowerLevel, Vibro};
 
 /// Default I2C addresses for Modulino devices.
@@ -110,8 +110,11 @@ pub mod addresses {
     /// Default addresses for Modulino Knob (two possible addresses)
     pub const KNOB: [u8; 2] = [0x3A, 0x3B]; // 0x74 >> 1, 0x76 >> 1
 
-    /// Default address for Modulino Thermo
+    /// Default address for Modulino Thermo V1 (HS3003), and V2 when jumpered to `0x44`
     pub const THERMO: u8 = 0x44;
+
+    /// Default address for Modulino Thermo V2 (GXHT30C, boards V0.5 and later)
+    pub const THERMO_V2: u8 = 0x45;
 
     /// Default address for Modulino Joystick (0x58 >> 1 = 0x2C)
     pub const JOYSTICK: u8 = 0x2C;
