@@ -12,6 +12,11 @@ jobs:
   verify:
     name: Verify (full CI matrix)
     uses: ./.github/workflows/ci.yml
+    # A called workflow cannot ask for more than its caller grants: ci.yml's
+    # security-audit job needs checks: write, and without it the run fails at startup.
+    permissions:
+      contents: read
+      checks: write
 
   release:
     name: Publish to crates.io and GitHub
