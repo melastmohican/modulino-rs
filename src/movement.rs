@@ -10,6 +10,8 @@ use crate::{addresses, Error, I2cDevice, Result};
 use embedded_hal::i2c::I2c;
 
 // LSM6DSOX register addresses
+/// Attempts to write a configuration register before giving up.
+const WRITE_ATTEMPTS: usize = 3;
 const LSM6DSOX_CTRL1_XL: u8 = 0x10;
 const LSM6DSOX_CTRL2_G: u8 = 0x11;
 const LSM6DSOX_CTRL7_G: u8 = 0x16;
@@ -150,12 +152,29 @@ where
     ///
     /// Gyroscope 104 Hz at 2000 dps, accelerometer 104 Hz at +-4 g. No software reset is
     /// issued, matching Arduino_LSM6DSOX `begin()`.
+    ///
+    /// Unlike the Arduino library, every register is read back after it is written and the
+    /// write is repeated if the value did not stick. On `rp235x-hal` the first write after the
+    /// `WHO_AM_I` read is silently dropped, which left the gyroscope switched off (all zeros).
     fn init(&mut self) -> Result<(), E> {
-        self.device.write_reg(LSM6DSOX_CTRL2_G, GYRO_CONFIG)?;
-        self.device.write_reg(LSM6DSOX_CTRL1_XL, ACCEL_CONFIG)?;
-        self.device.write_reg(LSM6DSOX_CTRL7_G, CTRL7_G_CONFIG)?;
-        self.device.write_reg(LSM6DSOX_CTRL8_XL, CTRL8_XL_CONFIG)?;
+        self.write_verified(LSM6DSOX_CTRL2_G, GYRO_CONFIG)?;
+        self.write_verified(LSM6DSOX_CTRL1_XL, ACCEL_CONFIG)?;
+        self.write_verified(LSM6DSOX_CTRL7_G, CTRL7_G_CONFIG)?;
+        self.write_verified(LSM6DSOX_CTRL8_XL, CTRL8_XL_CONFIG)?;
         Ok(())
+    }
+
+    /// Write a configuration register and read it back, up to `WRITE_ATTEMPTS` times.
+    ///
+    /// Returns [`Error::DataError`] if the register never reads back the written value.
+    fn write_verified(&mut self, reg: u8, value: u8) -> Result<(), E> {
+        for _ in 0..WRITE_ATTEMPTS {
+            self.device.write_reg(reg, value)?;
+            if self.device.read_reg(reg)? == value {
+                return Ok(());
+            }
+        }
+        Err(Error::DataError)
     }
 
     /// Read acceleration values.
