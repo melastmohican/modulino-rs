@@ -30,7 +30,7 @@ Checked against the C++ source, then on a Raspberry Pi Pico 2 (`rp235x-hal`) for
 - `Thermo` detection no longer sends empty writes, which `rp235x-hal` rejects, and uses one write-then-read for the SHT3x status command, because an SHT3x NACKs reads for about 1 ms after a command.
 
 ### Notes
-- `Pressure` and `Light` are still marked untested on hardware.
+- `Pressure` is untested on hardware (no board available). For `Light`, init and reads work on a Pico 2, but the saturation names (`VIVID`, `VERY VIVID`) were not reached with a saturated red source. For `Distance`, valid and `None` readings were checked, but not against a ruler.
 - `discover` on `Movement`, `Distance`, `Pressure` and `Light` still probes with an empty write, which `rp235x-hal` rejects; construct those drivers with `new` instead. `Thermo::discover` uses the new detection and is not affected.
 
 ## [0.3.0] - 2026-07-02
