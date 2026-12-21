@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `Thermo` detection of a V2 board (SHT3x): the status command and its reply are now one write-then-read (repeated start). An SHT3x NACKs reads for about 1 ms after a command, so a separate write followed by a read failed and `Thermo::new` returned `DeviceNotFound` on a V2-only bus. This also lets `rp235x-hal` report a missing device, which its short writes do not. Found on hardware.
+
 ## [0.3.0] - 2026-07-02
 
 ### Added

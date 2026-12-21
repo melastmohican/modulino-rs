@@ -25,9 +25,8 @@
 //! Unlike the Arduino library, no soft reset is sent to the SHT3x (this driver has no delay
 //! provider at construction time).
 //!
-//! > [!WARNING]
-//! > **EXPERIMENTAL**: the SHT3x (V2) path has NOT been tested on physical hardware, and the
-//! > status probe sent to an HS3003 on a V1 board has not been bench-checked either.
+//! Bench-tested on a Raspberry Pi Pico 2 (`rp235x-hal`) with a V1 board alone (`0x44`, HS3003),
+//! a V2 board alone (`0x45`, SHT3x) and both chained (V1 is found first).
 
 use embedded_hal::delay::DelayNs;
 use embedded_hal::i2c::I2c;
@@ -128,9 +127,8 @@ fn sht3x_crc8(data: &[u8]) -> u8 {
 /// reset is sent to the SHT3x (there is no delay provider at construction time), unlike the
 /// Arduino library.
 ///
-/// > [!WARNING]
-/// > **EXPERIMENTAL**: the SHT3x (V2) path has NOT been tested on physical hardware, and the
-/// > status probe sent to an HS3003 on a V1 board has not been bench-checked either.
+/// Bench-tested on a Raspberry Pi Pico 2 (`rp235x-hal`) with a V1 board alone, a V2 board alone
+/// and both chained.
 ///
 /// # Example
 ///
@@ -314,16 +312,22 @@ fn detect_at_primary<I2C: I2c>(i2c: &mut I2C) -> Option<ThermoVariant> {
     None
 }
 
-/// Send the SHT3x status command and read the reply.
+/// Send the SHT3x status command and read the reply in one write-then-read.
 ///
-/// The write result is ignored on purpose: some HALs report `Ok` for a write nothing ACKed, and
-/// a real failure shows up as a NACK on the read anyway. With `strict` the reply must be a status
-/// word with a valid CRC and zero reserved bits (so HS3003 data cannot pass by chance, about
-/// 1 time in 256 with the CRC alone); without it any ACKed reply counts.
+/// It must be a single transaction with a repeated start: an SHT3x NACKs reads for about 1 ms
+/// after a command, and no delay provider is available here. A separate write followed by a
+/// read fails on a real Modulino Thermo V2 (also with retries), while `write_read` works. It
+/// also reports a missing device, which a separate short write does not on `rp235x-hal`.
+///
+/// With `strict` the reply must be a status word with a valid CRC and zero reserved bits (so
+/// HS3003 data cannot pass by chance, about 1 time in 256 with the CRC alone); without it any
+/// ACKed reply counts.
 fn is_sht3x<I2C: I2c>(i2c: &mut I2C, address: u8, strict: bool) -> bool {
-    let _ = i2c.write(address, &SHT3X_CMD_READ_STATUS);
     let mut buf = [0u8; 3];
-    if i2c.read(address, &mut buf).is_err() {
+    if i2c
+        .write_read(address, &SHT3X_CMD_READ_STATUS, &mut buf)
+        .is_err()
+    {
         return false;
     }
     if !strict {

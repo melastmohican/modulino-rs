@@ -8,19 +8,15 @@ const V2: u8 = 0x45;
 const STATUS_CMD: [u8; 2] = [0xF3, 0x2D];
 const MEASURE_CMD: [u8; 2] = [0x24, 0x00];
 
-/// Status command write (its result is ignored by the driver).
-fn status_write(addr: u8) -> I2cTransaction {
-    I2cTransaction::write(addr, STATUS_CMD.to_vec())
-}
-
-/// Status reply read at `addr`.
+/// Status command and reply as one write-then-read (repeated start) at `addr`.
 fn status_read(addr: u8, reply: [u8; 3]) -> I2cTransaction {
-    I2cTransaction::read(addr, reply.to_vec())
+    I2cTransaction::write_read(addr, STATUS_CMD.to_vec(), reply.to_vec())
 }
 
-/// Status read that NACKs (nothing there, or not an SHT3x).
+/// Status write-read that NACKs (nothing there, or not an SHT3x).
 fn status_nack(addr: u8) -> I2cTransaction {
-    I2cTransaction::read(addr, vec![0, 0, 0]).with_error(ErrorKind::Other)
+    I2cTransaction::write_read(addr, STATUS_CMD.to_vec(), vec![0, 0, 0])
+        .with_error(ErrorKind::Other)
 }
 
 /// 1-byte read presence probe for the HS3003 at 0x44 that ACKs.
@@ -36,11 +32,7 @@ fn probe_nack(addr: u8) -> I2cTransaction {
 /// Everything `new` does on a V1 board, with the bytes captured from real hardware on 20 Dec 2026:
 /// the status command gets `[0x7F, 0xFF, 0xFF]` back (HS3003 data, bad CRC) and a 1-byte read ACKs.
 fn v1_detection() -> Vec<I2cTransaction> {
-    vec![
-        status_write(V1),
-        status_read(V1, [0x7F, 0xFF, 0xFF]),
-        hs3003_probe_ack(0x1F),
-    ]
+    vec![status_read(V1, [0x7F, 0xFF, 0xFF]), hs3003_probe_ack(0x1F)]
 }
 
 #[test]
@@ -65,12 +57,8 @@ fn hs3003_detected_from_real_board_bytes() {
 
 #[test]
 fn hs3003_used_when_status_command_is_rejected() {
-    // A failed status write and read: the 1-byte read still finds the HS3003.
-    let expectations = [
-        I2cTransaction::write(V1, STATUS_CMD.to_vec()).with_error(ErrorKind::Other),
-        status_nack(V1),
-        hs3003_probe_ack(0x1F),
-    ];
+    // A failed status command: the 1-byte read still finds the HS3003.
+    let expectations = [status_nack(V1), hs3003_probe_ack(0x1F)];
     let thermo = Thermo::new(I2cMock::new(&expectations)).unwrap();
     assert_eq!(thermo.variant(), ThermoVariant::Hs3003);
     thermo.release().done();
@@ -80,11 +68,7 @@ fn hs3003_used_when_status_command_is_rejected() {
 fn hs3003_used_when_reserved_status_bits_are_set() {
     // 0x4000 with its correct CRC (0x08): the CRC passes, but bit 14 is reserved and always 0
     // on an SHT3x. HS3003 data that happens to pass the CRC must not be taken for an SHT3x.
-    let expectations = [
-        status_write(V1),
-        status_read(V1, [0x40, 0x00, 0x08]),
-        hs3003_probe_ack(0x1F),
-    ];
+    let expectations = [status_read(V1, [0x40, 0x00, 0x08]), hs3003_probe_ack(0x1F)];
     let thermo = Thermo::new(I2cMock::new(&expectations)).unwrap();
     assert_eq!(thermo.variant(), ThermoVariant::Hs3003);
     thermo.release().done();
@@ -93,7 +77,7 @@ fn hs3003_used_when_reserved_status_bits_are_set() {
 #[test]
 fn sht3x_detected_at_0x44() {
     // Power-on status word 0x8010 (alert pending, reset detected), CRC 0xE1
-    let expectations = [status_write(V1), status_read(V1, [0x80, 0x10, 0xE1])];
+    let expectations = [status_read(V1, [0x80, 0x10, 0xE1])];
     let thermo = Thermo::new(I2cMock::new(&expectations)).unwrap();
     assert_eq!(thermo.variant(), ThermoVariant::Sht3x);
     assert_eq!(thermo.address(), 0x44);
@@ -104,10 +88,8 @@ fn sht3x_detected_at_0x44() {
 fn sht3x_detected_at_0x45_when_0x44_is_empty() {
     // Nothing at 0x44 (reads NACK; the short write may even report Ok, as on rp235x-hal).
     let expectations = [
-        status_write(V1),
         status_nack(V1),
         probe_nack(V1),
-        status_write(V2),
         status_read(V2, [0x80, 0x10, 0xE1]),
     ];
     let thermo = Thermo::new(I2cMock::new(&expectations)).unwrap();
@@ -118,13 +100,7 @@ fn sht3x_detected_at_0x45_when_0x44_is_empty() {
 
 #[test]
 fn neither_address_answers_is_device_not_found() {
-    let expectations = [
-        status_write(V1),
-        status_nack(V1),
-        probe_nack(V1),
-        status_write(V2),
-        status_nack(V2),
-    ];
+    let expectations = [status_nack(V1), probe_nack(V1), status_nack(V2)];
     let mut i2c = I2cMock::new(&expectations);
     let result = Thermo::new(i2c.clone());
     assert!(matches!(result, Err(Error::DeviceNotFound)));
@@ -134,10 +110,8 @@ fn neither_address_answers_is_device_not_found() {
 /// Everything `new` does when only a V2 board at 0x45 answers.
 fn v2_detection() -> Vec<I2cTransaction> {
     vec![
-        status_write(V1),
         status_nack(V1),
         probe_nack(V1),
-        status_write(V2),
         status_read(V2, [0x80, 0x10, 0xE1]),
     ]
 }
@@ -195,7 +169,7 @@ fn sht3x_read_rejects_bad_crc() {
 
 #[test]
 fn sht3x_read_at_0x44_uses_that_address() {
-    let mut expectations = vec![status_write(V1), status_read(V1, [0x80, 0x10, 0xE1])];
+    let mut expectations = vec![status_read(V1, [0x80, 0x10, 0xE1])];
     expectations.push(I2cTransaction::write(V1, MEASURE_CMD.to_vec()));
     expectations.push(I2cTransaction::read(
         V1,
@@ -219,7 +193,7 @@ fn new_with_address_rejects_other_addresses_without_bus_traffic() {
 
 #[test]
 fn new_with_address_0x45_is_sht3x() {
-    let expectations = [status_write(V2), status_read(V2, [0x80, 0x10, 0xE1])];
+    let expectations = [status_read(V2, [0x80, 0x10, 0xE1])];
     let thermo = Thermo::new_with_address(I2cMock::new(&expectations), 0x45).unwrap();
     assert_eq!(thermo.variant(), ThermoVariant::Sht3x);
     assert_eq!(thermo.address(), 0x45);
@@ -228,7 +202,7 @@ fn new_with_address_0x45_is_sht3x() {
 
 #[test]
 fn new_with_address_0x44_identifies_by_protocol() {
-    let expectations = [status_write(V1), status_read(V1, [0x80, 0x10, 0xE1])];
+    let expectations = [status_read(V1, [0x80, 0x10, 0xE1])];
     let thermo = Thermo::new_with_address(I2cMock::new(&expectations), 0x44).unwrap();
     assert_eq!(thermo.variant(), ThermoVariant::Sht3x);
     thermo.release().done();
@@ -240,7 +214,7 @@ fn new_with_address_0x44_identifies_by_protocol() {
 
 #[test]
 fn new_with_address_not_answering_is_device_not_found() {
-    let expectations = [status_write(V2), status_nack(V2)];
+    let expectations = [status_nack(V2)];
     let mut i2c = I2cMock::new(&expectations);
     let result = Thermo::new_with_address(i2c.clone(), 0x45);
     assert!(matches!(result, Err(Error::DeviceNotFound)));
