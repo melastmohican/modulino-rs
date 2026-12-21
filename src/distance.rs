@@ -2,7 +2,7 @@
 //!
 //! The Modulino Distance module uses a VL53L4CD Time-of-Flight sensor.
 
-use crate::{addresses, Error, I2cDevice, Result};
+use crate::{Error, I2cDevice, Result, addresses};
 use embedded_hal::delay::DelayNs;
 use embedded_hal::i2c::I2c;
 

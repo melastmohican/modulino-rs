@@ -33,7 +33,7 @@ use embedded_hal::i2c::I2c;
 pub use hs3003::Error as Hs3003Error;
 use hs3003::{Hs3003, Measurement};
 
-use crate::{addresses, Error, Result};
+use crate::{Error, Result, addresses};
 
 /// Temperature and humidity measurement.
 ///

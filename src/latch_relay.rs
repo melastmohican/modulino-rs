@@ -3,7 +3,7 @@
 //! The Modulino Latch Relay module is a latching relay that maintains its state
 //! even when power is removed.
 
-use crate::{addresses, Error, I2cDevice, Result};
+use crate::{Error, I2cDevice, Result, addresses};
 use embedded_hal::i2c::I2c;
 
 /// Driver for the Modulino Latch Relay module.
@@ -88,11 +88,7 @@ where
 
     /// Set the relay state.
     pub fn set(&mut self, on: bool) -> Result<(), E> {
-        if on {
-            self.on()
-        } else {
-            self.off()
-        }
+        if on { self.on() } else { self.off() }
     }
 
     /// Toggle the relay state.

@@ -19,6 +19,7 @@ Checked against the C++ source, then on a Raspberry Pi Pico 2 (`rp235x-hal`) for
 - `Movement::data_ready()` is true only when both the accelerometer and the gyroscope have a new sample (it was true for either).
 - `Distance::read_distance()` returns `None` when the range is invalid: the raw status is not 9 or no SPAD was used. Before, such readings came back as a distance.
 - `Light` colour names use the Arduino saturation cutoffs: above 80 is `VERY VIVID`, above 60 is `VIVID` (they were 95 and 80).
+- The minimum supported Rust version is now **1.85** (was 1.75) and the crate uses **edition 2024**. Build with Rust 1.85 or newer.
 
 ### Added
 - **Modulino Thermo v0.5** (GXHT30C, SHT3x protocol, `0x45`). `Thermo::new` detects the board, `Thermo::new_with_address`, `variant()` (`ThermoVariant::Hs3003` or `Sht3x`) and `address()` are new, and `addresses::THERMO_V2` is `0x45`. Readings are CRC-checked and a bad CRC returns `Error::DataError`. Selecting `0x44` on a v0.5 board needs solder jumper SJ1; that case is covered by mock tests only.

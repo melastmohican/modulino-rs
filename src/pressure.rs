@@ -13,7 +13,7 @@
 //!
 //! If the `lps22hb` crate is updated to EH 1.0, this can be moved to an external wrapper.
 
-use crate::{addresses, Error, Result};
+use crate::{Error, Result, addresses};
 use embedded_hal::i2c::I2c;
 
 /// Driver for the Modulino Pressure module (LPS22HB sensor).

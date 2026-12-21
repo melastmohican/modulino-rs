@@ -350,7 +350,7 @@ let buttons = Buttons::new_with_address(i2c, 0x40)?;
 
 ## Minimum Supported Rust Version (MSRV)
 
-This crate requires Rust 1.75 or later.
+This crate requires Rust 1.85 or later (edition 2024).
 
 ## License
 

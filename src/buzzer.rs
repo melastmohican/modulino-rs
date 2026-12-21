@@ -3,7 +3,7 @@
 //! The Modulino Buzzer module contains a piezo speaker that can play tones
 //! at specified frequencies.
 
-use crate::{addresses, Error, I2cDevice, Result};
+use crate::{Error, I2cDevice, Result, addresses};
 use embedded_hal::i2c::I2c;
 
 /// Musical note frequencies in Hz.

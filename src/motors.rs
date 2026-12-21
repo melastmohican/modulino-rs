@@ -6,7 +6,7 @@
 //! > **EXPERIMENTAL**: This driver is a work-in-progress and has only been verified via
 //! > unit tests using I2C mocks. It has NOT yet been tested on physical Modulino hardware.
 
-use crate::{addresses, Error, I2cDevice, Result};
+use crate::{Error, I2cDevice, Result, addresses};
 use embedded_hal::i2c::I2c;
 
 /// Supported motor current decay modes.

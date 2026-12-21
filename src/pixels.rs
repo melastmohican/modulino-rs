@@ -2,7 +2,7 @@
 //!
 //! The Modulino Pixels module has 8 RGB LEDs (APA102-compatible).
 
-use crate::{addresses, Color, Error, I2cDevice, Result};
+use crate::{Color, Error, I2cDevice, Result, addresses};
 use embedded_hal::i2c::I2c;
 
 /// Number of LEDs on the Modulino Pixels.

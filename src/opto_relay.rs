@@ -6,7 +6,7 @@
 //! > **EXPERIMENTAL**: This driver is a work-in-progress and has only been verified via
 //! > unit tests using I2C mocks. It has NOT yet been tested on physical Modulino hardware.
 
-use crate::{addresses, Error, I2cDevice, Result};
+use crate::{Error, I2cDevice, Result, addresses};
 use embedded_hal::i2c::I2c;
 
 /// Driver for the Modulino Opto Relay module.
@@ -78,11 +78,7 @@ where
 
     /// Set the opto relay state.
     pub fn set(&mut self, on: bool) -> Result<(), E> {
-        if on {
-            self.on()
-        } else {
-            self.off()
-        }
+        if on { self.on() } else { self.off() }
     }
 
     /// Toggle the opto relay state.

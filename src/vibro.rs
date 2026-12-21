@@ -2,7 +2,7 @@
 //!
 //! The Modulino Vibro module contains a vibration motor.
 
-use crate::{addresses, Error, I2cDevice, Result};
+use crate::{Error, I2cDevice, Result, addresses};
 use embedded_hal::i2c::I2c;
 
 /// Predefined power levels for the vibration motor.

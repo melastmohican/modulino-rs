@@ -6,7 +6,7 @@
 //! Note: This driver provides a simplified interface. For full LSM6DSOX
 //! functionality, consider using a dedicated LSM6DSOX driver crate.
 
-use crate::{addresses, Error, I2cDevice, Result};
+use crate::{Error, I2cDevice, Result, addresses};
 use embedded_hal::i2c::I2c;
 
 // LSM6DSOX register addresses

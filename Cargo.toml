@@ -1,7 +1,7 @@
 [package]
 name = "modulino"
 version = "0.3.0"
-edition = "2021"
+edition = "2024"
 authors = ["Mariusz Jurgielewicz <mordor@mail.com>"]
 description = "A hardware-agnostic, no_std Rust driver for Arduino Modulino breakout boards"
 license = "MIT OR Apache-2.0"
@@ -10,7 +10,7 @@ documentation = "https://docs.rs/modulino"
 readme = "README.md"
 keywords = ["embedded", "i2c", "arduino", "modulino", "no_std"]
 categories = ["embedded", "no-std", "hardware-support"]
-rust-version = "1.75"
+rust-version = "1.85"
 
 [dependencies]
 embedded-hal = "1.0"

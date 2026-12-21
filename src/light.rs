@@ -9,7 +9,7 @@
 //! Note: This is an internal implementation because no stable `no_std` Rust crate
 //! currently exists for the LTR-381RGB sensor.
 
-use crate::{addresses, Error, Result};
+use crate::{Error, Result, addresses};
 use embedded_hal::i2c::I2c;
 
 /// Measurement result from the Light sensor.
@@ -409,11 +409,7 @@ fn calculate_lux(ir: u32, raw_lux: u32, gain: Gain, res: Resolution) -> f32 {
     let ratio_clamped = if ratio > 30.0 { 30.0 } else { ratio };
     let factor = 1.0 - 0.033 * ratio_clamped;
 
-    if factor < 0.0 {
-        0.0
-    } else {
-        lux * factor
-    }
+    if factor < 0.0 { 0.0 } else { lux * factor }
 }
 
 fn rgb_to_hsl(r: u32, g: u32, b: u32) -> (f32, f32, f32) {

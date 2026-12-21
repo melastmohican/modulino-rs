@@ -3,7 +3,7 @@
 //! The Modulino LED Matrix module consists of a 12x8 LED matrix display (96 LEDs)
 //! driven by a firmware coprocessor over I2C.
 
-use crate::{addresses, Error, I2cDevice, Result};
+use crate::{Error, I2cDevice, Result, addresses};
 use embedded_hal::i2c::I2c;
 
 /// Display mode for the LED Matrix.
