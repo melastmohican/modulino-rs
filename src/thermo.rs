@@ -2,9 +2,9 @@
 //!
 //! Two hardware revisions share the Modulino Thermo product:
 //!
-//! - Boards before V0.5 use an **HS3003** at `0x44`. This driver wraps the
+//! - Boards before v0.5 use an **HS3003** at `0x44`. This driver wraps the
 //!   [`hs3003`](https://crates.io/crates/hs3003) crate for it.
-//! - Boards V0.5 and later use a **GXHT30C** (SHT3x protocol) at `0x45`, selectable with solder jumper SJ1
+//! - Boards v0.5 and later use a **GXHT30C** (SHT3x protocol) at `0x45`, selectable with solder jumper SJ1
 //!   to `0x44`. It is handled by an internal SHT3x implementation.
 //!
 //! [`Thermo::new`] works out which one is fitted, so the same code runs on both boards. Use
@@ -13,8 +13,8 @@
 //! # Detection
 //!
 //! Like `begin()` in the Arduino_Modulino library, `new` looks at `0x44` first, then `0x45`.
-//! At `0x44` the library assumes an HS3003. This driver checks instead, because a V2 board
-//! jumpered to `0x44` would otherwise be misread: it sends the SHT3x "read status" command
+//! At `0x44` the library assumes an HS3003. This driver checks instead, because a v0.5 board
+//! with SJ1 set to `0x44` would otherwise be misread: it sends the SHT3x "read status" command
 //! (`0xF32D`) and treats the chip as an SHT3x only if the reply is a valid 16-bit status word
 //! with a correct CRC-8 and all reserved status bits zero. Otherwise a 1-byte read that gets
 //! ACKed means HS3003. At `0x45` any reply to the status command means SHT3x.
@@ -25,8 +25,8 @@
 //! Unlike the Arduino library, no soft reset is sent to the SHT3x (this driver has no delay
 //! provider at construction time).
 //!
-//! Bench-tested on a Raspberry Pi Pico 2 (`rp235x-hal`) with a V1 board alone (`0x44`, HS3003),
-//! a V2 board alone (`0x45`, SHT3x) and both chained (V1 is found first).
+//! Bench-tested on a Raspberry Pi Pico 2 (`rp235x-hal`) with a v0.3 board alone (`0x44`, HS3003),
+//! a v0.5 board alone (`0x45`, SHT3x) and both chained (the v0.3 board is found first).
 
 use embedded_hal::delay::DelayNs;
 use embedded_hal::i2c::I2c;
@@ -78,9 +78,9 @@ impl From<Measurement> for ThermoMeasurement {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum ThermoVariant {
-    /// HS3003 (boards before V0.5), fixed address `0x44`.
+    /// HS3003 (boards before v0.5), fixed address `0x44`.
     Hs3003,
-    /// GXHT30C or another SHT3x-compatible chip (V0.5 and later), `0x45` or `0x44`.
+    /// GXHT30C or another SHT3x-compatible chip (v0.5 and later), `0x45` or `0x44`.
     Sht3x,
 }
 
@@ -111,15 +111,15 @@ fn sht3x_crc8(data: &[u8]) -> u8 {
 
 /// Driver for the Modulino Thermo module (HS3003 or SHT3x sensor).
 ///
-/// Two board revisions exist: V1 (HS3003, `0x44`) and V2 (GXHT30C, an SHT3x, `0x45`, jumper
-/// selectable to `0x44`). [`Thermo::new`] works out which one is fitted, so the same code runs
+/// Two board generations exist: before v0.5 (HS3003, `0x44`) and v0.5 and later (GXHT30C, an SHT3x, `0x45`, solder jumper SJ1
+/// selects `0x44`). [`Thermo::new`] works out which one is fitted, so the same code runs
 /// on both. Use [`Thermo::variant`] to see the result.
 ///
 /// # Detection
 ///
 /// Like `begin()` in the Arduino_Modulino library, `new` looks at `0x44` first, then `0x45`.
-/// At `0x44` the library assumes an HS3003. This driver checks instead, because a V2 board
-/// jumpered to `0x44` would otherwise be misread: it sends the SHT3x "read status" command
+/// At `0x44` the library assumes an HS3003. This driver checks instead, because a v0.5 board
+/// with SJ1 set to `0x44` would otherwise be misread: it sends the SHT3x "read status" command
 /// (`0xF32D`) and treats the chip as an SHT3x only if the reply is a 16-bit status word with a
 /// correct CRC-8 and all reserved status bits zero. Otherwise a 1-byte read that gets ACKed
 /// means HS3003. At `0x45` any reply to the status command means SHT3x. Presence is tested
@@ -127,7 +127,7 @@ fn sht3x_crc8(data: &[u8]) -> u8 {
 /// reset is sent to the SHT3x (there is no delay provider at construction time), unlike the
 /// Arduino library.
 ///
-/// Bench-tested on a Raspberry Pi Pico 2 (`rp235x-hal`) with a V1 board alone, a V2 board alone
+/// Bench-tested on a Raspberry Pi Pico 2 (`rp235x-hal`) with a v0.3 board alone, a v0.5 board alone
 /// and both chained.
 ///
 /// # Example
@@ -316,7 +316,7 @@ fn detect_at_primary<I2C: I2c>(i2c: &mut I2C) -> Option<ThermoVariant> {
 ///
 /// It must be a single transaction with a repeated start: an SHT3x NACKs reads for about 1 ms
 /// after a command, and no delay provider is available here. A separate write followed by a
-/// read fails on a real Modulino Thermo V2 (also with retries), while `write_read` works. It
+/// read fails on a real Modulino Thermo v0.5 (also with retries), while `write_read` works. It
 /// also reports a missing device, which a separate short write does not on `rp235x-hal`.
 ///
 /// With `strict` the reply must be a status word with a valid CRC and zero reserved bits (so

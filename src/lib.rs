@@ -10,7 +10,7 @@
 //! - [`Distance`] - Time-of-Flight distance sensor (VL53L4CD)
 //! - [`Movement`] - IMU module (LSM6DSOX accelerometer/gyroscope)
 //! - [`Knob`] - Rotary encoder with button
-//! - [`Thermo`] - Temperature and humidity sensor (HS3003 on V1 boards, SHT3x on V2, auto-detected)
+//! - [`Thermo`] - Temperature and humidity sensor (HS3003 on boards before v0.5, SHT3x on v0.5 and later, auto-detected)
 //! - [`Joystick`] - Analog joystick with button
 //! - [`LatchRelay`] - Latching relay module
 //! - [`Vibro`] - Vibration motor module
@@ -110,10 +110,10 @@ pub mod addresses {
     /// Default addresses for Modulino Knob (two possible addresses)
     pub const KNOB: [u8; 2] = [0x3A, 0x3B]; // 0x74 >> 1, 0x76 >> 1
 
-    /// Default address for Modulino Thermo V1 (HS3003), and V2 when solder jumper SJ1 is set to `0x44`
+    /// Default address for Modulino Thermo before v0.5 (HS3003), and v0.5 when solder jumper SJ1 is set to `0x44`
     pub const THERMO: u8 = 0x44;
 
-    /// Default address for Modulino Thermo V2 (GXHT30C, boards V0.5 and later)
+    /// Default address for Modulino Thermo v0.5 and later (GXHT30C)
     pub const THERMO_V2: u8 = 0x45;
 
     /// Default address for Modulino Joystick (0x58 >> 1 = 0x2C)
