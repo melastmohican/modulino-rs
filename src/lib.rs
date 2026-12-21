@@ -110,7 +110,7 @@ pub mod addresses {
     /// Default addresses for Modulino Knob (two possible addresses)
     pub const KNOB: [u8; 2] = [0x3A, 0x3B]; // 0x74 >> 1, 0x76 >> 1
 
-    /// Default address for Modulino Thermo V1 (HS3003), and V2 when jumpered to `0x44`
+    /// Default address for Modulino Thermo V1 (HS3003), and V2 when solder jumper SJ1 is set to `0x44`
     pub const THERMO: u8 = 0x44;
 
     /// Default address for Modulino Thermo V2 (GXHT30C, boards V0.5 and later)

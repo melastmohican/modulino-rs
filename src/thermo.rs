@@ -4,7 +4,7 @@
 //!
 //! - Boards before V0.5 use an **HS3003** at `0x44`. This driver wraps the
 //!   [`hs3003`](https://crates.io/crates/hs3003) crate for it.
-//! - Boards V0.5 and later use a **GXHT30C** (SHT3x protocol) at `0x45`, jumper selectable
+//! - Boards V0.5 and later use a **GXHT30C** (SHT3x protocol) at `0x45`, selectable with solder jumper SJ1
 //!   to `0x44`. It is handled by an internal SHT3x implementation.
 //!
 //! [`Thermo::new`] works out which one is fitted, so the same code runs on both boards. Use
