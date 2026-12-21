@@ -29,7 +29,7 @@ This crate provides drivers for the Arduino Modulino family of breakout boards, 
 | `Light` | LTR-381RGB | **Internal** | 0x53 |
 | `OptoRelay` | Custom MCU | **Internal (Experimental)** | 0x14 |
 | `Hub` | TCA9548A | **Internal** | 0x70 |
-| `Motors` | Coprocessor | **Internal (Experimental)** | 0x24 |
+| `Motors` | Coprocessor | **Internal** | 0x24 |
 
 ## Usage
 
@@ -285,7 +285,7 @@ relay.toggle()?;
 relay.off()?;
 ```
 
-### Example: Motors Control (Experimental)
+### Example: Motors Control
 
 ```rust
 use modulino::{Motors, DecayMode};

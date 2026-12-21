@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- `Motors` is no longer marked experimental. The maintainer ran a Rust port of the Arduino Motors examples (basic DC, PWM frequency, stepper by RPM, telemetry) on a Raspberry Pi Pico 2 after running the Arduino originals on the same module.
+
 ## [0.4.0] - 2026-12-20
 
 Parity with Arduino_Modulino 0.10.0 (reference commit `24d08a9`) and its sensor libraries.

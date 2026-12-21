@@ -2,9 +2,10 @@
 //!
 //! The Modulino Motors module provides an interface to control DC and stepper motors.
 //!
-//! > [!WARNING]
-//! > **EXPERIMENTAL**: This driver is a work-in-progress and has only been verified via
-//! > unit tests using I2C mocks. It has NOT yet been tested on physical Modulino hardware.
+//! Tested on a Raspberry Pi Pico 2 with a Rust port of the Arduino_Modulino Motors examples
+//! (basic DC control, PWM frequency, stepper by RPM, telemetry), after first running the
+//! Arduino originals on the same module. The examples are in the `rust-rpico2-discovery`
+//! repository (`modulino_motors_i2c`).
 
 use crate::{Error, I2cDevice, Result, addresses};
 use embedded_hal::i2c::I2c;
