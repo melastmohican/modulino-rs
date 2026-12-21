@@ -20,7 +20,7 @@ This crate provides drivers for the Arduino Modulino family of breakout boards, 
 | `Distance` | VL53L4CD | **Internal** | 0x29 |
 | `Movement` | LSM6DSOX | **Internal** | 0x6A/0x6B |
 | `Knob` | Custom MCU | **Internal** | 0x3A/0x3B |
-| `Thermo` | HS3003 | **External** (`hs3003`) | 0x44 |
+| `Thermo` | HS3003 (before v0.5), GXHT30C / SHT3x (v0.5 and later) | **External** (`hs3003`) for HS3003, **Internal** for SHT3x; auto-detected | 0x44 / 0x45 |
 | `Joystick` | Custom MCU | **Internal** | 0x2C |
 | `LatchRelay` | Custom MCU | **Internal** | 0x02 |
 | `Vibro` | Custom MCU | **Internal** | 0x38 |
@@ -99,7 +99,9 @@ buzzer.no_tone()?;
 ```rust
 use modulino::Thermo;
 
-let mut thermo = Thermo::new(i2c);
+// Finds the board by itself: HS3003 (before v0.5) at 0x44 or SHT3x (v0.5 and later) at 0x45
+let mut thermo = Thermo::new(i2c)?;
+println!("Thermo variant: {:?} at 0x{:02X}", thermo.variant(), thermo.address());
 
 // Read temperature and humidity (requires a delay provider)
 let measurement = thermo.read(&mut delay)?;
@@ -112,14 +114,19 @@ println!("Humidity: {:.1}%", measurement.humidity);
 ```rust
 use modulino::Distance;
 
-let mut distance = Distance::new(i2c)?;
+let mut distance = Distance::new(i2c);
+distance.init(&mut delay)?;
 
 // Start continuous ranging
 distance.start_ranging()?;
 
-// Read distance in millimeters
-let mm = distance.read_distance_blocking()?;
-println!("Distance: {} mm", mm);
+// Read distance in millimeters once a measurement is ready
+if distance.data_ready()? {
+    match distance.read_distance()? {
+        Some(mm) => println!("Distance: {} mm", mm),
+        None => println!("No valid range (out of range or covered)"),
+    }
+}
 ```
 
 ### Example: Rotary Encoder

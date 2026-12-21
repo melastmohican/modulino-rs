@@ -7,8 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-20
+
+Parity with Arduino_Modulino 0.10.0 (reference commit `24d08a9`) and its sensor libraries.
+Checked against the C++ source, then on a Raspberry Pi Pico 2 (`rp235x-hal`) for Movement, Distance and Thermo (a v0.3 and a v0.5 board). Pressure and Light were not tested on hardware.
+
+### Breaking changes
+- `Pressure::pressure()` now returns **kPa**, as the Arduino library does, instead of hPa. Use `pressure_hpa()`, or `pressure() * 10.0`, to keep the old value.
+- `Thermo::new` now returns `Result` (`DeviceNotFound` if no board answers), because it must find the board. `Thermo::release()` now returns the I2C bus and `Thermo::inner()` is removed.
+- `Movement` is configured as in Arduino_LSM6DSOX: accelerometer +-4 g (was +-2 g), gyroscope 2000 dps (was 250 dps), 104 Hz. Values are scaled to match. No soft reset is sent at init and WHO_AM_I `0x69` is accepted next to `0x6C`.
+- `Movement::data_ready()` is true only when both the accelerometer and the gyroscope have a new sample (it was true for either).
+- `Distance::read_distance()` returns `None` when the range is invalid: the raw status is not 9 or no SPAD was used. Before, such readings came back as a distance.
+- `Light` colour names use the Arduino saturation cutoffs: above 80 is `VERY VIVID`, above 60 is `VIVID` (they were 95 and 80).
+
+### Added
+- **Modulino Thermo v0.5** (GXHT30C, SHT3x protocol, `0x45`). `Thermo::new` detects the board, `Thermo::new_with_address`, `variant()` (`ThermoVariant::Hs3003` or `Sht3x`) and `address()` are new, and `addresses::THERMO_V2` is `0x45`. Readings are CRC-checked and a bad CRC returns `Error::DataError`. Selecting `0x44` on a v0.5 board needs solder jumper SJ1; that case is covered by mock tests only.
+- `Pressure::pressure_hpa()`.
+- `release.yml`: tagged releases publish to crates.io through Trusted Publishing.
+
 ### Fixed
-- `Thermo` detection of a v0.5 board (SHT3x): the status command and its reply are now one write-then-read (repeated start). An SHT3x NACKs reads for about 1 ms after a command, so a separate write followed by a read failed and `Thermo::new` returned `DeviceNotFound` on a V2-only bus. This also lets `rp235x-hal` report a missing device, which its short writes do not. Found on hardware.
+- `Movement::new` reads each configuration register back and rewrites it up to three times. On `rp235x-hal` the first write after the `WHO_AM_I` read was dropped, which left the gyroscope switched off (it read exactly 0 dps). `Error::DataError` is returned if a register never takes its value.
+- `Thermo` detection no longer sends empty writes, which `rp235x-hal` rejects, and uses one write-then-read for the SHT3x status command, because an SHT3x NACKs reads for about 1 ms after a command.
+
+### Notes
+- `Pressure` and `Light` are still marked untested on hardware.
+- `discover` on `Movement`, `Distance`, `Pressure` and `Light` still probes with an empty write, which `rp235x-hal` rejects; construct those drivers with `new` instead. `Thermo::discover` uses the new detection and is not affected.
 
 ## [0.3.0] - 2026-07-02
 
@@ -55,7 +78,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `defmt` feature for embedded debugging support
 - Comprehensive documentation and examples
 
-[Unreleased]: https://github.com/melastmohican/modulino-rs/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/melastmohican/modulino-rs/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/melastmohican/modulino-rs/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/melastmohican/modulino-rs/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/melastmohican/modulino-rs/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/melastmohican/modulino-rs/releases/tag/v0.1.0
