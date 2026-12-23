@@ -2,6 +2,7 @@
 //!
 //! The Modulino Distance module uses a VL53L4CD Time-of-Flight sensor.
 
+use crate::i2c_device::probe;
 use crate::{Error, I2cDevice, Result, addresses};
 use embedded_hal::delay::DelayNs;
 use embedded_hal::i2c::I2c;
@@ -53,17 +54,14 @@ where
     /// Discover if a Distance module is connected.
     ///
     /// Probes the default/match addresses and returns the first one that ACKs.
-    ///
-    /// > [!WARNING]
-    /// > **EXPERIMENTAL**: This feature is a work-in-progress and has NOT yet been tested on physical hardware.
     pub fn discover(i2c: &mut I2C) -> Result<u8, E> {
         let addresses = [addresses::DISTANCE];
         for &addr in &addresses {
-            if i2c.write(addr, &[]).is_ok() {
+            if probe(i2c, addr).is_ok() {
                 return Ok(addr);
             }
         }
-        i2c.write(addresses[0], &[])
+        probe(i2c, addresses[0])
             .map(|_| addresses[0])
             .map_err(Error::I2c)
     }

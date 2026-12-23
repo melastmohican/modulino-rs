@@ -197,9 +197,6 @@ where
     ///
     /// Returns the address (`0x44` or `0x45`) where a sensor answers, using the same detection
     /// as [`Thermo::new`].
-    ///
-    /// > [!WARNING]
-    /// > **EXPERIMENTAL**: This feature is a work-in-progress and has NOT yet been tested on physical hardware.
     pub fn discover(i2c: &mut I2C) -> Result<u8, E> {
         detect(i2c)
             .map(|(address, _)| address)

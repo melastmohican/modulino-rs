@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `discover()` on all 13 modules (Buttons, Buzzer, Distance, Joystick, Knob, LatchRelay, LedMatrix, Light, Motors, Movement, OptoRelay, Pixels, Pressure, Vibro) probed with a zero-length write, which `rp235x-hal` rejects with `InvalidWriteBufferLength` before anything reaches the bus. They now probe with a 1-byte read. Run on a Raspberry Pi Pico 2, it finds Buttons, Buzzer, Distance, Joystick, Knob, LatchRelay, LedMatrix, Light, Movement, Pixels, Vibro, Motors and Thermo (HS3003 at 0x44, SHT3x at 0x45). OptoRelay and Pressure keep their experimental warning (no board exists to buy).
+
 ### Changed
 - `Motors` is no longer marked experimental. The maintainer ran a Rust port of the Arduino Motors examples (basic DC, PWM frequency, stepper by RPM, telemetry) on a Raspberry Pi Pico 2 after running the Arduino originals on the same module.
 

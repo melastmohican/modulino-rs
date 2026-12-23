@@ -7,6 +7,7 @@
 //! Arduino originals on the same module. The examples are in the `rust-rpico2-discovery`
 //! repository (`modulino_motors_i2c`).
 
+use crate::i2c_device::probe;
 use crate::{Error, I2cDevice, Result, addresses};
 use embedded_hal::i2c::I2c;
 
@@ -89,11 +90,11 @@ where
     pub fn discover(i2c: &mut I2C) -> Result<u8, E> {
         let addresses = [addresses::MOTORS];
         for &addr in &addresses {
-            if i2c.write(addr, &[]).is_ok() {
+            if probe(i2c, addr).is_ok() {
                 return Ok(addr);
             }
         }
-        i2c.write(addresses[0], &[])
+        probe(i2c, addresses[0])
             .map(|_| addresses[0])
             .map_err(Error::I2c)
     }

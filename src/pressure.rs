@@ -13,6 +13,7 @@
 //!
 //! If the `lps22hb` crate is updated to EH 1.0, this can be moved to an external wrapper.
 
+use crate::i2c_device::probe;
 use crate::{Error, Result, addresses};
 use embedded_hal::i2c::I2c;
 
@@ -52,11 +53,11 @@ where
     pub fn discover(i2c: &mut I2C) -> Result<u8, E> {
         let addresses = [addresses::PRESSURE];
         for &addr in &addresses {
-            if i2c.write(addr, &[]).is_ok() {
+            if probe(i2c, addr).is_ok() {
                 return Ok(addr);
             }
         }
-        i2c.write(addresses[0], &[])
+        probe(i2c, addresses[0])
             .map(|_| addresses[0])
             .map_err(Error::I2c)
     }

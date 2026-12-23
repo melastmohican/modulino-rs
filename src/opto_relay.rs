@@ -6,6 +6,7 @@
 //! > **EXPERIMENTAL**: This driver is a work-in-progress and has only been verified via
 //! > unit tests using I2C mocks. It has NOT yet been tested on physical Modulino hardware.
 
+use crate::i2c_device::probe;
 use crate::{Error, I2cDevice, Result, addresses};
 use embedded_hal::i2c::I2c;
 
@@ -33,11 +34,11 @@ where
     pub fn discover(i2c: &mut I2C) -> Result<u8, E> {
         let addresses = [addresses::OPTO_RELAY];
         for &addr in &addresses {
-            if i2c.write(addr, &[]).is_ok() {
+            if probe(i2c, addr).is_ok() {
                 return Ok(addr);
             }
         }
-        i2c.write(addresses[0], &[])
+        probe(i2c, addresses[0])
             .map(|_| addresses[0])
             .map_err(Error::I2c)
     }

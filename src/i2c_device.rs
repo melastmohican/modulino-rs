@@ -105,3 +105,12 @@ where
         self.i2c
     }
 }
+
+/// Check whether a device ACKs at `address`, using a 1-byte read.
+///
+/// `discover()` uses this instead of a zero-length write: some HALs (`rp235x-hal`) reject an
+/// empty write buffer with `InvalidWriteBufferLength` before anything reaches the bus.
+pub(crate) fn probe<I2C: I2c>(i2c: &mut I2C, address: u8) -> Result<(), I2C::Error> {
+    let mut byte = [0u8; 1];
+    i2c.read(address, &mut byte)
+}
