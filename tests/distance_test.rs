@@ -253,6 +253,8 @@ fn set_range_timing_continuous(addr: u8, inter: u32, a: u16, b: u16) -> Vec<I2cT
     write_inter.extend(inter.to_be_bytes());
     vec![
         I2cTransaction::write_read(addr, vec![0x00, 0x06], OSC_FREQ.to_vec()),
+        // Written twice: the first write after a read is dropped on rp235x-hal.
+        I2cTransaction::write(addr, write_inter.clone()),
         I2cTransaction::write(addr, write_inter),
         I2cTransaction::write(addr, vec![0x00, 0x5E, (a >> 8) as u8, a as u8]),
         I2cTransaction::write(addr, vec![0x00, 0x61, (b >> 8) as u8, b as u8]),
@@ -295,6 +297,7 @@ fn test_distance_range_timing_autonomous_matches_st() {
         let expectations = [
             I2cTransaction::write_read(addr, vec![0x00, 0x06], OSC_FREQ.to_vec()),
             I2cTransaction::write_read(addr, vec![0x00, 0xDE], calib.to_vec()),
+            I2cTransaction::write(addr, write_inter.clone()),
             I2cTransaction::write(addr, write_inter),
             I2cTransaction::write(addr, vec![0x00, 0x5E, (a >> 8) as u8, a as u8]),
             I2cTransaction::write(addr, vec![0x00, 0x61, (b >> 8) as u8, b as u8]),
@@ -348,6 +351,8 @@ fn test_distance_start_ranging_continuous_writes_0x21() {
     // StartRanging reads INTERMEASUREMENT_MS: 0 means continuous, start byte 0x21.
     let expectations = [
         I2cTransaction::write_read(addr, vec![0x00, 0x6C], vec![0, 0, 0, 0]),
+        // Written twice: the first write after a read is dropped on rp235x-hal.
+        I2cTransaction::write(addr, vec![0x00, 0x87, 0x21]),
         I2cTransaction::write(addr, vec![0x00, 0x87, 0x21]),
     ];
     let mut distance = Distance::new(I2cMock::new(&expectations));
@@ -362,6 +367,7 @@ fn test_distance_start_ranging_autonomous_writes_0x40() {
     let addr = 0x29;
     let expectations = [
         I2cTransaction::write_read(addr, vec![0x00, 0x6C], vec![0x00, 0x00, 0x67, 0x06]),
+        I2cTransaction::write(addr, vec![0x00, 0x87, 0x40]),
         I2cTransaction::write(addr, vec![0x00, 0x87, 0x40]),
     ];
     let mut distance = Distance::new(I2cMock::new(&expectations));

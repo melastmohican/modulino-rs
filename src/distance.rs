@@ -186,11 +186,11 @@ where
         // The ST code uses 32-bit unsigned arithmetic that may wrap; keep it that way.
         let macro_period_us = 2304u32.wrapping_mul(0x4000_0000 / osc_frequency as u32) >> 6;
         let mut timing_budget_us = timing_budget_ms * 1000;
+        let inter_measurement: u32;
 
         if inter_measurement_ms == 0 {
             // Continuous mode
-            self.device
-                .write_reg16_u32(VL53L4CD_INTERMEASUREMENT_MS, 0)?;
+            inter_measurement = 0;
             timing_budget_us -= 2500;
         } else if inter_measurement_ms > timing_budget_ms {
             // Autonomous low-power mode
@@ -198,13 +198,20 @@ where
                 .device
                 .read_reg16_u16(VL53L4CD_RESULT_OSC_CALIBRATE_VAL)?
                 & 0x03FF) as f32;
-            let inter_measurement = 1.055f32 * inter_measurement_ms as f32 * clock_pll;
-            self.device
-                .write_reg16_u32(VL53L4CD_INTERMEASUREMENT_MS, inter_measurement as u32)?;
+            inter_measurement = (1.055f32 * inter_measurement_ms as f32 * clock_pll) as u32;
             timing_budget_us -= 4300;
             timing_budget_us /= 2;
         } else {
             return Err(Error::InvalidParameter);
+        }
+
+        // On `rp235x-hal` the first write after a read is silently dropped (bench, 22 Dec 2026:
+        // `write_read` of the oscillator, then a write to `0x006C`, left the register unchanged;
+        // a second identical write landed). The reads above come first, so write this register
+        // twice. The other registers are written after a write and are not affected.
+        for _ in 0..2 {
+            self.device
+                .write_reg16_u32(VL53L4CD_INTERMEASUREMENT_MS, inter_measurement)?;
         }
 
         let timing_budget_us = timing_budget_us << 12;
@@ -242,7 +249,11 @@ where
         } else {
             0x40
         };
-        self.device.write_reg16_u8(VL53L4CD_SYSTEM_START, start)?;
+        // The first write after a read can be lost on `rp235x-hal` (see `set_range_timing`),
+        // which left the sensor idle. Writing the same start byte twice is harmless.
+        for _ in 0..2 {
+            self.device.write_reg16_u8(VL53L4CD_SYSTEM_START, start)?;
+        }
         Ok(())
     }
 
