@@ -1,6 +1,6 @@
 use embedded_hal::delay::DelayNs;
 use embedded_hal_mock::eh1::i2c::{Mock as I2cMock, Transaction as I2cTransaction};
-use modulino::Distance;
+use modulino::{Distance, Error};
 
 /// `init()` here never waits, so the delay does nothing.
 struct NoDelay;
@@ -109,6 +109,8 @@ const ST_ULD_CONFIGURATION: [u8; 91] = [
 /// Expected bus traffic of `init()` with a sensor that boots at once and has data ready at once.
 fn init_transactions(addr: u8) -> Vec<I2cTransaction> {
     let mut t = vec![
+        // Chip id: IDENTIFICATION_MODEL_ID (0x010F) reads 0xEBAA, as the ST driver requires.
+        I2cTransaction::write_read(addr, vec![0x01, 0x0F], vec![0xEB, 0xAA]),
         // Boot: FIRMWARE_SYSTEM_STATUS (0x00E5) reads 0x03.
         I2cTransaction::write_read(addr, vec![0x00, 0xE5], vec![0x03]),
     ];
@@ -163,4 +165,79 @@ fn test_st_uld_table_thresholds() {
     assert_eq!(ST_ULD_CONFIGURATION[0x66 - 0x2D], 0x00);
     assert_eq!(ST_ULD_CONFIGURATION[0x67 - 0x2D], 0x80);
     assert_eq!(ST_ULD_CONFIGURATION[0x81 - 0x2D], 0x9B);
+}
+
+/// ST `SensorInit` polls up to 1001 times (i = 0..=1000, one more read after the 1000th wait)
+/// before it reports a timeout.
+const POLLS_BEFORE_TIMEOUT: usize = 1001;
+
+#[test]
+fn test_distance_init_wrong_chip_id_is_device_not_found() {
+    let addr = 0x29;
+    // A VL53L4ED answers 0xEBAA too, but any other id (here 0x0000) is not a VL53L4CD.
+    // Nothing else is written: the ST driver stops before the boot wait.
+    let expectations = [I2cTransaction::write_read(
+        addr,
+        vec![0x01, 0x0F],
+        vec![0x00, 0x00],
+    )];
+    let mut distance = Distance::new(I2cMock::new(&expectations));
+
+    let result = distance.init(&mut NoDelay);
+
+    assert!(matches!(result, Err(Error::DeviceNotFound)));
+    distance.release().done();
+}
+
+#[test]
+fn test_distance_init_boot_timeout() {
+    let addr = 0x29;
+    let mut expectations = vec![I2cTransaction::write_read(
+        addr,
+        vec![0x01, 0x0F],
+        vec![0xEB, 0xAA],
+    )];
+    // FIRMWARE_SYSTEM_STATUS never reaches 0x03.
+    for _ in 0..POLLS_BEFORE_TIMEOUT {
+        expectations.push(I2cTransaction::write_read(
+            addr,
+            vec![0x00, 0xE5],
+            vec![0x00],
+        ));
+    }
+    let mut distance = Distance::new(I2cMock::new(&expectations));
+
+    let result = distance.init(&mut NoDelay);
+
+    assert!(matches!(result, Err(Error::Timeout)));
+    distance.release().done();
+}
+
+#[test]
+fn test_distance_init_data_ready_timeout_stops_ranging() {
+    let addr = 0x29;
+    let mut expectations = init_transactions(addr);
+    // Keep the traffic up to and including "start VHV" (id, boot, 91 table writes, 0x87 = 0x40),
+    // then the data-ready flag never comes: polarity bit set (0x10) and status bit 0 set.
+    expectations.truncate(1 + 1 + 91 + 1);
+    for _ in 0..POLLS_BEFORE_TIMEOUT {
+        expectations.push(I2cTransaction::write_read(
+            addr,
+            vec![0x00, 0x30],
+            vec![0x10],
+        ));
+        expectations.push(I2cTransaction::write_read(
+            addr,
+            vec![0x00, 0x31],
+            vec![0x01],
+        ));
+    }
+    // The driver stops ranging before it reports the timeout, so the sensor is not left running.
+    expectations.push(I2cTransaction::write(addr, vec![0x00, 0x87, 0x00]));
+    let mut distance = Distance::new(I2cMock::new(&expectations));
+
+    let result = distance.init(&mut NoDelay);
+
+    assert!(matches!(result, Err(Error::Timeout)));
+    distance.release().done();
 }

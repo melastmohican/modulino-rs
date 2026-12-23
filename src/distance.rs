@@ -20,6 +20,13 @@ const VL53L4CD_RANGE_CONFIG_B: u16 = 0x0061;
 const VL53L4CD_INTERMEASUREMENT_MS: u16 = 0x006C;
 const VL53L4CD_FIRMWARE_SYSTEM_STATUS: u16 = 0x00E5;
 const VL53L4CD_VHV_CONFIG_TIMEOUT_MACROP_LOOP_BOUND: u16 = 0x0008;
+const VL53L4CD_IDENTIFICATION_MODEL_ID: u16 = 0x010F;
+
+/// Model id of a VL53L4CD (and of a VL53L4ED), checked by `VL53L4CD::InitSensor`.
+const VL53L4CD_MODEL_ID: u16 = 0xEBAA;
+
+/// Polls of 1 ms before `SensorInit` gives up: the loop reads while `i < 1000`, so 1001 reads.
+const POLLS_BEFORE_TIMEOUT: u16 = 1000;
 
 // Default configuration of the ST VL53L4CD ULD driver (STM32duino VL53L4CD `vl53l4cd_api.cpp`),
 // the table Arduino_Modulino loads. Registers `0x2D..=0x87`, one byte each. It sets the sigma
@@ -78,7 +85,23 @@ where
 
     /// Initialize the sensor.
     /// This performs the firmware loading and tuning required by the VL53L4CD.
+    ///
+    /// Follows `VL53L4CD::InitSensor` and `VL53L4CD_SensorInit` of the ST driver:
+    ///
+    /// - [`Error::DeviceNotFound`] if the model id (`0x010F`) is not `0xEBAA`. A VL53L4ED
+    ///   reports the same id, so this does not tell the two chips apart.
+    /// - [`Error::Timeout`] if the sensor does not boot, or does not report data ready after
+    ///   the first measurement, within 1001 polls of 1 ms. After a data-ready timeout ranging
+    ///   is stopped before the error is returned.
     pub fn init<D: DelayNs>(&mut self, delay: &mut D) -> Result<(), E> {
+        // 0. Check the chip id
+        let id = self
+            .device
+            .read_reg16_u16(VL53L4CD_IDENTIFICATION_MODEL_ID)?;
+        if id != VL53L4CD_MODEL_ID {
+            return Err(Error::DeviceNotFound);
+        }
+
         // 1. Wait for boot
         let mut attempts = 0;
         loop {
@@ -87,8 +110,8 @@ where
                 break;
             }
             attempts += 1;
-            if attempts > 1000 {
-                break;
+            if attempts > POLLS_BEFORE_TIMEOUT {
+                return Err(Error::Timeout);
             }
             delay.delay_ms(1);
         }
@@ -108,8 +131,10 @@ where
                 break;
             }
             attempts += 1;
-            if attempts > 1000 {
-                break;
+            if attempts > POLLS_BEFORE_TIMEOUT {
+                // Do not leave the sensor ranging when init fails.
+                let _ = self.stop_ranging();
+                return Err(Error::Timeout);
             }
             delay.delay_ms(1);
         }
