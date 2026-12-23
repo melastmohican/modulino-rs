@@ -19,6 +19,9 @@ fn read_transactions(addr: u8, status: u8, spad_nb: [u8; 2], mm: [u8; 2]) -> Vec
         I2cTransaction::write_read(addr, vec![0x00, 0x89], vec![status]),
         I2cTransaction::write_read(addr, vec![0x00, 0x8C], spad_nb.to_vec()),
         I2cTransaction::write_read(addr, vec![0x00, 0x96], mm.to_vec()),
+        // Written 3 times: a write right after a read is lost on rp235x-hal.
+        I2cTransaction::write(addr, vec![0x00, 0x86, 0x01]),
+        I2cTransaction::write(addr, vec![0x00, 0x86, 0x01]),
         I2cTransaction::write(addr, vec![0x00, 0x86, 0x01]),
     ]
 }
@@ -120,6 +123,11 @@ fn init_transactions(addr: u8) -> Vec<I2cTransaction> {
             addr,
             vec![0x00, 0x2D + i as u8, *byte],
         ));
+        if i == 0 {
+            // The first write after the id and boot reads is lost on rp235x-hal: 3 writes in all.
+            t.push(I2cTransaction::write(addr, vec![0x00, 0x2D, *byte]));
+            t.push(I2cTransaction::write(addr, vec![0x00, 0x2D, *byte]));
+        }
     }
     t.extend([
         // Start VHV (SYSTEM_START 0x0087 = 0x40).
@@ -127,7 +135,9 @@ fn init_transactions(addr: u8) -> Vec<I2cTransaction> {
         // Data ready: GPIO_HV_MUX_CTRL polarity bit set, GPIO_TIO_HV_STATUS bit 0 clear.
         I2cTransaction::write_read(addr, vec![0x00, 0x30], vec![0x10]),
         I2cTransaction::write_read(addr, vec![0x00, 0x31], vec![0x00]),
-        // Clear interrupt, stop ranging.
+        // Clear interrupt (3 times, it follows reads), stop ranging.
+        I2cTransaction::write(addr, vec![0x00, 0x86, 0x01]),
+        I2cTransaction::write(addr, vec![0x00, 0x86, 0x01]),
         I2cTransaction::write(addr, vec![0x00, 0x86, 0x01]),
         I2cTransaction::write(addr, vec![0x00, 0x87, 0x00]),
         // VHV loop bound, 0x000B, 0x0024.
@@ -216,7 +226,7 @@ fn test_distance_init_data_ready_timeout_stops_ranging() {
     let mut expectations = init_transactions(addr);
     // Keep the traffic up to and including "start VHV" (id, boot, 91 table writes, 0x87 = 0x40),
     // then the data-ready flag never comes: polarity bit set (0x10) and status bit 0 set.
-    expectations.truncate(1 + 1 + 91 + 1);
+    expectations.truncate(1 + 1 + 91 + 2 + 1);
     for _ in 0..POLLS_BEFORE_TIMEOUT {
         expectations.push(I2cTransaction::write_read(
             addr,
@@ -230,7 +240,10 @@ fn test_distance_init_data_ready_timeout_stops_ranging() {
         ));
     }
     // The driver stops ranging before it reports the timeout, so the sensor is not left running.
-    expectations.push(I2cTransaction::write(addr, vec![0x00, 0x87, 0x00]));
+    // The stop follows reads, so it is written 3 times.
+    for _ in 0..3 {
+        expectations.push(I2cTransaction::write(addr, vec![0x00, 0x87, 0x00]));
+    }
     let mut distance = Distance::new(I2cMock::new(&expectations));
 
     let result = distance.init(&mut NoDelay);
@@ -253,7 +266,8 @@ fn set_range_timing_continuous(addr: u8, inter: u32, a: u16, b: u16) -> Vec<I2cT
     write_inter.extend(inter.to_be_bytes());
     vec![
         I2cTransaction::write_read(addr, vec![0x00, 0x06], OSC_FREQ.to_vec()),
-        // Written twice: the first write after a read is dropped on rp235x-hal.
+        // Written 3 times: a write right after a read is lost on rp235x-hal.
+        I2cTransaction::write(addr, write_inter.clone()),
         I2cTransaction::write(addr, write_inter.clone()),
         I2cTransaction::write(addr, write_inter),
         I2cTransaction::write(addr, vec![0x00, 0x5E, (a >> 8) as u8, a as u8]),
@@ -297,6 +311,7 @@ fn test_distance_range_timing_autonomous_matches_st() {
         let expectations = [
             I2cTransaction::write_read(addr, vec![0x00, 0x06], OSC_FREQ.to_vec()),
             I2cTransaction::write_read(addr, vec![0x00, 0xDE], calib.to_vec()),
+            I2cTransaction::write(addr, write_inter.clone()),
             I2cTransaction::write(addr, write_inter.clone()),
             I2cTransaction::write(addr, write_inter),
             I2cTransaction::write(addr, vec![0x00, 0x5E, (a >> 8) as u8, a as u8]),
@@ -351,7 +366,8 @@ fn test_distance_start_ranging_continuous_writes_0x21() {
     // StartRanging reads INTERMEASUREMENT_MS: 0 means continuous, start byte 0x21.
     let expectations = [
         I2cTransaction::write_read(addr, vec![0x00, 0x6C], vec![0, 0, 0, 0]),
-        // Written twice: the first write after a read is dropped on rp235x-hal.
+        // Written 3 times: a write right after a read is lost on rp235x-hal.
+        I2cTransaction::write(addr, vec![0x00, 0x87, 0x21]),
         I2cTransaction::write(addr, vec![0x00, 0x87, 0x21]),
         I2cTransaction::write(addr, vec![0x00, 0x87, 0x21]),
     ];
@@ -367,6 +383,7 @@ fn test_distance_start_ranging_autonomous_writes_0x40() {
     let addr = 0x29;
     let expectations = [
         I2cTransaction::write_read(addr, vec![0x00, 0x6C], vec![0x00, 0x00, 0x67, 0x06]),
+        I2cTransaction::write(addr, vec![0x00, 0x87, 0x40]),
         I2cTransaction::write(addr, vec![0x00, 0x87, 0x40]),
         I2cTransaction::write(addr, vec![0x00, 0x87, 0x40]),
     ];

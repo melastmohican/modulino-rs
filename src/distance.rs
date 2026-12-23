@@ -27,6 +27,15 @@ const VL53L4CD_RESULT_OSC_CALIBRATE_VAL: u16 = 0x00DE;
 /// Model id of a VL53L4CD (and of a VL53L4ED), checked by `VL53L4CD::InitSensor`.
 const VL53L4CD_MODEL_ID: u16 = 0xEBAA;
 
+/// How many times a register is written when the write follows a read.
+///
+/// On a Raspberry Pi Pico 2 (`rp235x-hal`, 100 kHz) a write that starts less than about 100 us
+/// after a read is lost: the sensor is not ready and the HAL does not report it (bench, 22 Dec
+/// 2026: after `write_read`, one or two writes of the interrupt clear never landed, three landed
+/// 39 times in 40, and one write after a pause of 300 us or more landed 40 times in 40). Arduino's
+/// slower `Wire` leaves that gap by itself. Until the API takes a delay, such a write is repeated.
+const WRITES_AFTER_READ: usize = 3;
+
 /// Polls of 1 ms before `SensorInit` gives up: the loop reads while `i < 1000`, so 1001 reads.
 const POLLS_BEFORE_TIMEOUT: u16 = 1000;
 
@@ -121,6 +130,13 @@ where
         // 2. Load default configuration
         for (i, &byte) in VL53L4CD_DEFAULT_CONFIGURATION.iter().enumerate() {
             self.device.write_reg16_u8(0x2D + i as u16, byte)?;
+            if i == 0 {
+                // It follows the id and boot reads: register `0x2D` read back as 0 instead of
+                // ST's `0x12` after one write (see `WRITES_AFTER_READ`).
+                for _ in 1..WRITES_AFTER_READ {
+                    self.device.write_reg16_u8(0x2D, byte)?;
+                }
+            }
         }
 
         // 3. Start VHV
@@ -134,8 +150,11 @@ where
             }
             attempts += 1;
             if attempts > POLLS_BEFORE_TIMEOUT {
-                // Do not leave the sensor ranging when init fails.
-                let _ = self.stop_ranging();
+                // Do not leave the sensor ranging when init fails. The stop follows reads, so it
+                // is repeated (see `WRITES_AFTER_READ`).
+                for _ in 0..WRITES_AFTER_READ {
+                    let _ = self.stop_ranging();
+                }
                 return Err(Error::Timeout);
             }
             delay.delay_ms(1);
@@ -205,11 +224,10 @@ where
             return Err(Error::InvalidParameter);
         }
 
-        // On `rp235x-hal` the first write after a read is silently dropped (bench, 22 Dec 2026:
-        // `write_read` of the oscillator, then a write to `0x006C`, left the register unchanged;
-        // a second identical write landed). The reads above come first, so write this register
-        // twice. The other registers are written after a write and are not affected.
-        for _ in 0..2 {
+        // The reads above come first, so this write follows a read and is repeated (see
+        // `WRITES_AFTER_READ`; bench: `0x006C` kept ST's table value after one write). The two
+        // range registers below follow a write and are not affected.
+        for _ in 0..WRITES_AFTER_READ {
             self.device
                 .write_reg16_u32(VL53L4CD_INTERMEASUREMENT_MS, inter_measurement)?;
         }
@@ -249,9 +267,9 @@ where
         } else {
             0x40
         };
-        // The first write after a read can be lost on `rp235x-hal` (see `set_range_timing`),
-        // which left the sensor idle. Writing the same start byte twice is harmless.
-        for _ in 0..2 {
+        // The start byte follows the read of `0x006C`; after one write the sensor stayed idle
+        // (see `WRITES_AFTER_READ`). Writing the same start byte again is harmless.
+        for _ in 0..WRITES_AFTER_READ {
             self.device.write_reg16_u8(VL53L4CD_SYSTEM_START, start)?;
         }
         Ok(())
@@ -272,8 +290,12 @@ where
 
     /// Clear the interrupt flag.
     pub fn clear_interrupt(&mut self) -> Result<(), E> {
-        self.device
-            .write_reg16_u8(VL53L4CD_SYSTEM_INTERRUPT_CLEAR, 0x01)?;
+        // It usually follows reads. With one write `data_ready` stayed true after `read_distance`
+        // in 200 of 200 tries on `rp235x-hal` (see `WRITES_AFTER_READ`); a repeated clear is harmless.
+        for _ in 0..WRITES_AFTER_READ {
+            self.device
+                .write_reg16_u8(VL53L4CD_SYSTEM_INTERRUPT_CLEAR, 0x01)?;
+        }
         Ok(())
     }
 
