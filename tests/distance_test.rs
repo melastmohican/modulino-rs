@@ -134,12 +134,9 @@ fn init_transactions(addr: u8) -> Vec<I2cTransaction> {
         I2cTransaction::write(addr, vec![0x00, 0x08, 0x09]),
         I2cTransaction::write(addr, vec![0x00, 0x0B, 0x00]),
         I2cTransaction::write(addr, vec![0x00, 0x24, 0x05, 0x00]),
-        // Timing budget 20 ms: RANGE_CONFIG_A (0x005E) and B (0x0061).
-        I2cTransaction::write(addr, vec![0x00, 0x5E, 0x00, 0x05]),
-        I2cTransaction::write(addr, vec![0x00, 0x61, 0x00, 0x05]),
-        // Inter-measurement 50 ms: 50 * 64 = 3200 = 0x0C80 at INTERMEASUREMENT_MS (0x006C).
-        I2cTransaction::write(addr, vec![0x00, 0x6C, 0x00, 0x00, 0x0C, 0x80]),
     ]);
+    // Range timing 20 ms, continuous, as Arduino_Modulino sets it (`setRangeTiming(20, 0)`).
+    t.extend(set_range_timing_continuous(addr, 0, 0x01B2, 0x01EE));
     t
 }
 
@@ -239,5 +236,137 @@ fn test_distance_init_data_ready_timeout_stops_ranging() {
     let result = distance.init(&mut NoDelay);
 
     assert!(matches!(result, Err(Error::Timeout)));
+    distance.release().done();
+}
+
+/// Oscillator frequency register (`0x0006`) value used by the timing tests: 48250 = 0xBC7A.
+const OSC_FREQ: [u8; 2] = [0xBC, 0x7A];
+
+/// Bus traffic of `set_range_timing(budget, 0)` (continuous mode) at `OSC_FREQ`.
+///
+/// Expected values come from `uld_timing.py`, a line-by-line translation of
+/// `VL53L4CD_SetRangeTiming` (STM32duino VL53L4CD `vl53l4cd_api.cpp`, commit `b6ed0e2`), checked
+/// against the `vl53l4cd` 0.4.0 crate on 25 vectors including its doc test (197500 us at
+/// 48250 gives `0x04FC` and `0x05A8`).
+fn set_range_timing_continuous(addr: u8, inter: u32, a: u16, b: u16) -> Vec<I2cTransaction> {
+    let mut write_inter = vec![0x00, 0x6C];
+    write_inter.extend(inter.to_be_bytes());
+    vec![
+        I2cTransaction::write_read(addr, vec![0x00, 0x06], OSC_FREQ.to_vec()),
+        I2cTransaction::write(addr, write_inter),
+        I2cTransaction::write(addr, vec![0x00, 0x5E, (a >> 8) as u8, a as u8]),
+        I2cTransaction::write(addr, vec![0x00, 0x61, (b >> 8) as u8, b as u8]),
+    ]
+}
+
+#[test]
+fn test_distance_range_timing_continuous_matches_st() {
+    let addr = 0x29;
+    // (budget ms, RANGE_CONFIG_A, RANGE_CONFIG_B) from the ST formula at 48250.
+    for (budget, a, b) in [
+        (10, 0x0098, 0x00CC),
+        (20, 0x01B2, 0x01EE),
+        (50, 0x02F2, 0x03A1),
+        (100, 0x03F9, 0x04A6),
+        (200, 0x04FC, 0x05A8),
+    ] {
+        let expectations = set_range_timing_continuous(addr, 0, a, b);
+        let mut distance = Distance::new(I2cMock::new(&expectations));
+
+        distance.set_range_timing(budget, 0).unwrap();
+
+        distance.release().done();
+    }
+}
+
+#[test]
+fn test_distance_range_timing_autonomous_matches_st() {
+    let addr = 0x29;
+    // (budget ms, inter-measurement ms, RESULT_OSC_CALIBRATE_VAL raw, INTERMEASUREMENT_MS, A, B).
+    // The raw calibration value is masked with 0x3FF: 0xFDF4 reads as 500.
+    for (budget, inter_ms, calib, inter, a, b) in [
+        (20, 50, [0x01, 0xF4], 26374u32, 0x00A0u16, 0x00D5u16),
+        (20, 50, [0xFD, 0xF4], 26374, 0x00A0, 0x00D5),
+        (20, 100, [0x03, 0xFF], 107926, 0x00A0, 0x00D5),
+        (50, 200, [0x01, 0x2C], 63299, 0x01E9, 0x029B),
+    ] {
+        let mut write_inter = vec![0x00, 0x6C];
+        write_inter.extend(inter.to_be_bytes());
+        let expectations = [
+            I2cTransaction::write_read(addr, vec![0x00, 0x06], OSC_FREQ.to_vec()),
+            I2cTransaction::write_read(addr, vec![0x00, 0xDE], calib.to_vec()),
+            I2cTransaction::write(addr, write_inter),
+            I2cTransaction::write(addr, vec![0x00, 0x5E, (a >> 8) as u8, a as u8]),
+            I2cTransaction::write(addr, vec![0x00, 0x61, (b >> 8) as u8, b as u8]),
+        ];
+        let mut distance = Distance::new(I2cMock::new(&expectations));
+
+        distance.set_range_timing(budget, inter_ms).unwrap();
+
+        distance.release().done();
+    }
+}
+
+#[test]
+fn test_distance_range_timing_rejects_invalid_arguments() {
+    let addr = 0x29;
+    // ST reads the oscillator first, then rejects: budget outside 10..=200 ms, or an
+    // inter-measurement period that is not longer than the budget (0 means continuous).
+    for (budget, inter) in [(9, 0), (201, 0), (20, 20), (20, 10)] {
+        let expectations = [I2cTransaction::write_read(
+            addr,
+            vec![0x00, 0x06],
+            OSC_FREQ.to_vec(),
+        )];
+        let mut distance = Distance::new(I2cMock::new(&expectations));
+
+        let result = distance.set_range_timing(budget, inter);
+
+        assert!(
+            matches!(result, Err(Error::InvalidParameter)),
+            "budget {budget} inter {inter}"
+        );
+        distance.release().done();
+    }
+    // A zero oscillator frequency is invalid too.
+    let expectations = [I2cTransaction::write_read(
+        addr,
+        vec![0x00, 0x06],
+        vec![0, 0],
+    )];
+    let mut distance = Distance::new(I2cMock::new(&expectations));
+    assert!(matches!(
+        distance.set_range_timing(20, 0),
+        Err(Error::InvalidParameter)
+    ));
+    distance.release().done();
+}
+
+#[test]
+fn test_distance_start_ranging_continuous_writes_0x21() {
+    let addr = 0x29;
+    // StartRanging reads INTERMEASUREMENT_MS: 0 means continuous, start byte 0x21.
+    let expectations = [
+        I2cTransaction::write_read(addr, vec![0x00, 0x6C], vec![0, 0, 0, 0]),
+        I2cTransaction::write(addr, vec![0x00, 0x87, 0x21]),
+    ];
+    let mut distance = Distance::new(I2cMock::new(&expectations));
+
+    distance.start_ranging().unwrap();
+
+    distance.release().done();
+}
+
+#[test]
+fn test_distance_start_ranging_autonomous_writes_0x40() {
+    let addr = 0x29;
+    let expectations = [
+        I2cTransaction::write_read(addr, vec![0x00, 0x6C], vec![0x00, 0x00, 0x67, 0x06]),
+        I2cTransaction::write(addr, vec![0x00, 0x87, 0x40]),
+    ];
+    let mut distance = Distance::new(I2cMock::new(&expectations));
+
+    distance.start_ranging().unwrap();
+
     distance.release().done();
 }

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking changes
+- `Distance::set_timing_budget` and `Distance::set_inter_measurement` are replaced by `Distance::set_range_timing(timing_budget_ms, inter_measurement_ms)`, a port of ST's `VL53L4CD_SetRangeTiming`. It reads the oscillator frequency from the sensor and computes the range configuration as ST does, instead of using fixed constants (the old inter-measurement value was a `64 * ms` approximation). The budget must be 10 to 200 ms (before, any value was accepted and unknown ones fell back to 20 ms), and an inter-measurement period must be 0 (continuous) or longer than the budget; otherwise it returns `Error::InvalidParameter`.
+- `Distance::init` now leaves the sensor at a 20 ms budget in continuous mode, as Arduino_Modulino does (`setRangeTiming(20, 0)`). It used to use autonomous mode with a 50 ms period. Readings arrive faster. `Distance::start_ranging` writes `0x21` in continuous mode and `0x40` otherwise, as ST's `VL53L4CD_StartRanging` does (it always wrote `0x40`), and does not wait for the first measurement. Not yet checked on the bench.
+
 ### Fixed
 - `discover()` on all 13 modules (Buttons, Buzzer, Distance, Joystick, Knob, LatchRelay, LedMatrix, Light, Motors, Movement, OptoRelay, Pixels, Pressure, Vibro) probed with a zero-length write, which `rp235x-hal` rejects with `InvalidWriteBufferLength` before anything reaches the bus. They now probe with a 1-byte read. Run on a Raspberry Pi Pico 2, it finds Buttons, Buzzer, Distance, Joystick, Knob, LatchRelay, LedMatrix, Light, Movement, Pixels, Vibro, Motors and Thermo (HS3003 at 0x44, SHT3x at 0x45). OptoRelay and Pressure keep their experimental warning (no board exists to buy).
 

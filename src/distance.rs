@@ -21,6 +21,8 @@ const VL53L4CD_INTERMEASUREMENT_MS: u16 = 0x006C;
 const VL53L4CD_FIRMWARE_SYSTEM_STATUS: u16 = 0x00E5;
 const VL53L4CD_VHV_CONFIG_TIMEOUT_MACROP_LOOP_BOUND: u16 = 0x0008;
 const VL53L4CD_IDENTIFICATION_MODEL_ID: u16 = 0x010F;
+const VL53L4CD_OSC_FREQ: u16 = 0x0006;
+const VL53L4CD_RESULT_OSC_CALIBRATE_VAL: u16 = 0x00DE;
 
 /// Model id of a VL53L4CD (and of a VL53L4ED), checked by `VL53L4CD::InitSensor`.
 const VL53L4CD_MODEL_ID: u16 = 0xEBAA;
@@ -148,10 +150,8 @@ where
         self.device.write_reg16_u8(0x000B, 0x00)?;
         self.device.write_reg16_u16(0x0024, 0x0500)?;
 
-        // Set defaults
-        self.set_timing_budget(20)?;
-        // Use 50ms inter-measurement instead of 0 to ensure stability
-        self.set_inter_measurement(50)?;
+        // Arduino_Modulino calls `setRangeTiming(20, 0)` (20 ms budget, continuous) after init.
+        self.set_range_timing(20, 0)?;
 
         Ok(())
     }
@@ -161,44 +161,88 @@ where
         self.device.address
     }
 
-    /// Set the timing budget in milliseconds.
-    pub fn set_timing_budget(&mut self, budget_ms: u16) -> Result<(), E> {
-        let (range_config_a, range_config_b) = match budget_ms {
-            10 => (0x0001, 0x0001),
-            15 => (0x0002, 0x0002),
-            20 => (0x0005, 0x0005),
-            33 => (0x000B, 0x000B),
-            50 => (0x0013, 0x0013),
-            100 => (0x0029, 0x0029),
-            200 => (0x0055, 0x0055),
-            500 => (0x00D6, 0x00D6),
-            _ => (0x0005, 0x0005),
-        };
-        self.device
-            .write_reg16_u16(VL53L4CD_RANGE_CONFIG_A, range_config_a)?;
-        self.device
-            .write_reg16_u16(VL53L4CD_RANGE_CONFIG_B, range_config_b)?;
-        Ok(())
-    }
+    /// Set the timing budget and the inter-measurement period, both in milliseconds.
+    ///
+    /// Port of `VL53L4CD_SetRangeTiming` from the ST driver, so the register writes are the
+    /// ones Arduino_Modulino makes. It reads the oscillator frequency (`0x0006`) and writes the
+    /// inter-measurement period (`0x006C`) and the range configuration (`0x005E`, `0x0061`).
+    ///
+    /// - `timing_budget_ms` must be 10 to 200.
+    /// - `inter_measurement_ms` of 0 is continuous mode. Otherwise it is autonomous low-power
+    ///   mode and must be **longer** than the timing budget.
+    ///
+    /// Returns [`Error::InvalidParameter`] outside those limits or if the oscillator frequency
+    /// reads 0. [`Distance::init`] sets 20 ms, continuous, as Arduino_Modulino does. Call
+    /// [`start_ranging`](Self::start_ranging) after changing the timing while ranging is stopped.
+    pub fn set_range_timing(
+        &mut self,
+        timing_budget_ms: u32,
+        inter_measurement_ms: u32,
+    ) -> Result<(), E> {
+        let osc_frequency = self.device.read_reg16_u16(VL53L4CD_OSC_FREQ)?;
+        if osc_frequency == 0 || !(10..=200).contains(&timing_budget_ms) {
+            return Err(Error::InvalidParameter);
+        }
+        // The ST code uses 32-bit unsigned arithmetic that may wrap; keep it that way.
+        let macro_period_us = 2304u32.wrapping_mul(0x4000_0000 / osc_frequency as u32) >> 6;
+        let mut timing_budget_us = timing_budget_ms * 1000;
 
-    /// Set the inter-measurement period in milliseconds.
-    pub fn set_inter_measurement(&mut self, period_ms: u32) -> Result<(), E> {
-        // Simplified calculation for demo
-        let osc_freq = 64000u32;
-        if period_ms == 0 {
+        if inter_measurement_ms == 0 {
+            // Continuous mode
             self.device
                 .write_reg16_u32(VL53L4CD_INTERMEASUREMENT_MS, 0)?;
-        } else {
-            let clock_pll = (period_ms as f32 * osc_freq as f32 / 1000.0) as u32;
+            timing_budget_us -= 2500;
+        } else if inter_measurement_ms > timing_budget_ms {
+            // Autonomous low-power mode
+            let clock_pll = (self
+                .device
+                .read_reg16_u16(VL53L4CD_RESULT_OSC_CALIBRATE_VAL)?
+                & 0x03FF) as f32;
+            let inter_measurement = 1.055f32 * inter_measurement_ms as f32 * clock_pll;
             self.device
-                .write_reg16_u32(VL53L4CD_INTERMEASUREMENT_MS, clock_pll)?;
+                .write_reg16_u32(VL53L4CD_INTERMEASUREMENT_MS, inter_measurement as u32)?;
+            timing_budget_us -= 4300;
+            timing_budget_us /= 2;
+        } else {
+            return Err(Error::InvalidParameter);
         }
+
+        let timing_budget_us = timing_budget_us << 12;
+        // `x` is 16 for range config A and 12 for B, as in the ST driver.
+        let range_config = |x: u32| -> u16 {
+            let tmp = macro_period_us.wrapping_mul(x);
+            let mut ls_byte =
+                (timing_budget_us.wrapping_add((tmp >> 6) >> 1) / (tmp >> 6)).wrapping_sub(1);
+            let mut ms_byte: u16 = 0;
+            while ls_byte & 0xFFFF_FF00 > 0 {
+                ls_byte >>= 1;
+                ms_byte += 1;
+            }
+            (ms_byte << 8) + (ls_byte & 0xFF) as u16
+        };
+        self.device
+            .write_reg16_u16(VL53L4CD_RANGE_CONFIG_A, range_config(16))?;
+        self.device
+            .write_reg16_u16(VL53L4CD_RANGE_CONFIG_B, range_config(12))?;
         Ok(())
     }
 
-    /// Start continuous ranging.
+    /// Start ranging.
+    ///
+    /// Port of `VL53L4CD_StartRanging`: writes `0x21` if the inter-measurement period
+    /// (`0x006C`) is 0 (continuous mode, the default after [`init`](Self::init)) and `0x40`
+    /// otherwise. Unlike the ST driver it does not wait for the first measurement: poll
+    /// [`data_ready`](Self::data_ready).
     pub fn start_ranging(&mut self) -> Result<(), E> {
-        self.device.write_reg16_u8(VL53L4CD_SYSTEM_START, 0x40)?;
+        let mut period = [0u8; 4];
+        self.device
+            .write_read(&VL53L4CD_INTERMEASUREMENT_MS.to_be_bytes(), &mut period)?;
+        let start = if u32::from_be_bytes(period) == 0 {
+            0x21
+        } else {
+            0x40
+        };
+        self.device.write_reg16_u8(VL53L4CD_SYSTEM_START, start)?;
         Ok(())
     }
 
