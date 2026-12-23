@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `discover()` on all 13 modules (Buttons, Buzzer, Distance, Joystick, Knob, LatchRelay, LedMatrix, Light, Motors, Movement, OptoRelay, Pixels, Pressure, Vibro) probed with a zero-length write, which `rp235x-hal` rejects with `InvalidWriteBufferLength` before anything reaches the bus. They now probe with a 1-byte read. Run on a Raspberry Pi Pico 2, it finds Buttons, Buzzer, Distance, Joystick, Knob, LatchRelay, LedMatrix, Light, Movement, Pixels, Vibro, Motors and Thermo (HS3003 at 0x44, SHT3x at 0x45). OptoRelay and Pressure keep their experimental warning (no board exists to buy).
 
 ### Changed
+- `Distance::init` now loads the configuration table of ST's VL53L4CD ULD driver, the one Arduino_Modulino uses, instead of the table of ST's ultra-low-power driver. The sigma threshold is 90 mm (was 45 mm) and the minimum signal rate 1.0 MCPS (was about 1.46 MCPS), so `read_distance` returns `Some` for more readings at long range and on dark targets. `init` no longer writes `0x0081` and `0x004B` after the table. Not yet checked on the bench against the old table.
 - `Motors` is no longer marked experimental. The maintainer ran a Rust port of the Arduino Motors examples (basic DC, PWM frequency, stepper by RPM, telemetry) on a Raspberry Pi Pico 2 after running the Arduino originals on the same module.
 
 ## [0.4.0] - 2026-12-20

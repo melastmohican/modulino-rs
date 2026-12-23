@@ -1,5 +1,13 @@
+use embedded_hal::delay::DelayNs;
 use embedded_hal_mock::eh1::i2c::{Mock as I2cMock, Transaction as I2cTransaction};
 use modulino::Distance;
+
+/// `init()` here never waits, so the delay does nothing.
+struct NoDelay;
+
+impl DelayNs for NoDelay {
+    fn delay_ns(&mut self, _ns: u32) {}
+}
 
 // We skip init() in these tests because it requires mocking hundreds of writes.
 // We assume the device is already initialized and test the read sequence.
@@ -82,4 +90,77 @@ fn test_distance_read_range_status_is_raw() {
     assert_eq!(distance.read_range_status().unwrap(), 9);
 
     distance.release().done();
+}
+
+/// The VL53L4CD ULD default configuration, bytes for registers `0x2D..=0x87`.
+///
+/// Copied from `VL53L4CD_DEFAULT_CONFIGURATION` in STM32duino VL53L4CD `vl53l4cd_api.cpp`
+/// (commit `b6ed0e2`), the table Arduino_Modulino loads. `0x64..=0x65` is the sigma threshold
+/// (`0x00A0` = 90 mm) and `0x66..=0x67` the minimum count rate (`0x0080` = 1.0 MCPS).
+const ST_ULD_CONFIGURATION: [u8; 91] = [
+    0x12, 0x00, 0x00, 0x11, 0x02, 0x00, 0x02, 0x08, 0x00, 0x08, 0x10, 0x01, 0x01, 0x00, 0x00, 0x00,
+    0x00, 0xFF, 0x00, 0x0F, 0x00, 0x00, 0x00, 0x00, 0x00, 0x20, 0x0B, 0x00, 0x00, 0x02, 0x14, 0x21,
+    0x00, 0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0xC8, 0x00, 0x00, 0x38, 0xFF, 0x01, 0x00, 0x08, 0x00,
+    0x00, 0x01, 0xCC, 0x07, 0x01, 0xF1, 0x05, 0x00, 0xA0, 0x00, 0x80, 0x08, 0x38, 0x00, 0x00, 0x00,
+    0x00, 0x0F, 0x89, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x07, 0x05, 0x06, 0x06, 0x00,
+    0x00, 0x02, 0xC7, 0xFF, 0x9B, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00,
+];
+
+/// Expected bus traffic of `init()` with a sensor that boots at once and has data ready at once.
+fn init_transactions(addr: u8) -> Vec<I2cTransaction> {
+    let mut t = vec![
+        // Boot: FIRMWARE_SYSTEM_STATUS (0x00E5) reads 0x03.
+        I2cTransaction::write_read(addr, vec![0x00, 0xE5], vec![0x03]),
+    ];
+    // Default configuration, one byte per write, registers 0x2D..=0x87.
+    for (i, byte) in ST_ULD_CONFIGURATION.iter().enumerate() {
+        t.push(I2cTransaction::write(
+            addr,
+            vec![0x00, 0x2D + i as u8, *byte],
+        ));
+    }
+    t.extend([
+        // Start VHV (SYSTEM_START 0x0087 = 0x40).
+        I2cTransaction::write(addr, vec![0x00, 0x87, 0x40]),
+        // Data ready: GPIO_HV_MUX_CTRL polarity bit set, GPIO_TIO_HV_STATUS bit 0 clear.
+        I2cTransaction::write_read(addr, vec![0x00, 0x30], vec![0x10]),
+        I2cTransaction::write_read(addr, vec![0x00, 0x31], vec![0x00]),
+        // Clear interrupt, stop ranging.
+        I2cTransaction::write(addr, vec![0x00, 0x86, 0x01]),
+        I2cTransaction::write(addr, vec![0x00, 0x87, 0x00]),
+        // VHV loop bound, 0x000B, 0x0024.
+        I2cTransaction::write(addr, vec![0x00, 0x08, 0x09]),
+        I2cTransaction::write(addr, vec![0x00, 0x0B, 0x00]),
+        I2cTransaction::write(addr, vec![0x00, 0x24, 0x05, 0x00]),
+        // Timing budget 20 ms: RANGE_CONFIG_A (0x005E) and B (0x0061).
+        I2cTransaction::write(addr, vec![0x00, 0x5E, 0x00, 0x05]),
+        I2cTransaction::write(addr, vec![0x00, 0x61, 0x00, 0x05]),
+        // Inter-measurement 50 ms: 50 * 64 = 3200 = 0x0C80 at INTERMEASUREMENT_MS (0x006C).
+        I2cTransaction::write(addr, vec![0x00, 0x6C, 0x00, 0x00, 0x0C, 0x80]),
+    ]);
+    t
+}
+
+/// `init()` must load the table Arduino loads and make no other write to `0x0081` or `0x004B`.
+/// The mock fails on any extra, missing or reordered transaction.
+#[test]
+fn test_distance_init_loads_st_uld_table() {
+    let addr = 0x29;
+    let expectations = init_transactions(addr);
+    let mut distance = Distance::new(I2cMock::new(&expectations));
+    let mut delay = NoDelay;
+
+    distance.init(&mut delay).unwrap();
+
+    distance.release().done();
+}
+
+#[test]
+fn test_st_uld_table_thresholds() {
+    // Guards the copy above against a typo: sigma 0x00A0 (90 mm in 14.2 format), min rate 0x0080.
+    assert_eq!(ST_ULD_CONFIGURATION[0x64 - 0x2D], 0x00);
+    assert_eq!(ST_ULD_CONFIGURATION[0x65 - 0x2D], 0xA0);
+    assert_eq!(ST_ULD_CONFIGURATION[0x66 - 0x2D], 0x00);
+    assert_eq!(ST_ULD_CONFIGURATION[0x67 - 0x2D], 0x80);
+    assert_eq!(ST_ULD_CONFIGURATION[0x81 - 0x2D], 0x9B);
 }
