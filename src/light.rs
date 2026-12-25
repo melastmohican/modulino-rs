@@ -347,6 +347,10 @@ where
     }
 
     /// Read the calculated ambient light level in Lux.
+    ///
+    /// Matches Arduino_LTR381RGB: the IR correction uses an integer ratio
+    /// `ir / green`, so it only applies when IR is at least the green count.
+    /// Unlike Arduino the result is not truncated to an integer.
     pub fn lux(&mut self) -> Result<f32, E> {
         let ir = self.ir()?;
         let raw_lux = self.raw_lux()?;
@@ -402,10 +406,12 @@ fn calculate_lux(ir: u32, raw_lux: u32, gain: Gain, res: Resolution) -> f32 {
     // Basic lux formula: (0.8 * raw_lux) / (gain * int_time)
     let lux = (0.8 * raw_lux as f32) / (gain_factor * int_factor);
 
-    // IR compensation factor: 1 - 0.033 * (IR / Green)
-    let ratio = ir as f32 / raw_lux as f32;
-    let ratio_clamped = if ratio > 30.0 { 30.0 } else { ratio };
-    let factor = 1.0 - 0.033 * ratio_clamped;
+    // IR compensation factor: 1 - 0.033 * (IR / Green). The ratio is an integer
+    // division, as in Arduino_LTR381RGB `getALS` (`ir/rawlux` on `int`s): it is 0
+    // unless IR >= raw, so the correction is effectively off for normal light.
+    let ratio = ir / raw_lux;
+    let ratio_clamped = if ratio > 30 { 30 } else { ratio };
+    let factor = 1.0 - 0.033 * ratio_clamped as f32;
 
     if factor < 0.0 { 0.0 } else { lux * factor }
 }
@@ -462,9 +468,18 @@ mod tests {
         let raw = 1000;
         let ir = 500;
         let lux = calculate_lux(ir, raw, Gain::Gain18x, Resolution::Res16Bit);
-        // Ratio = 0.5. Factor = 1 - 0.033 * 0.5 = 0.9835
-        // 177.77 * 0.9835 = 174.83
-        assert!((lux - 174.83).abs() < 0.1);
+        // Integer ratio 500 / 1000 = 0, like Arduino_LTR381RGB: no IR correction.
+        assert!((lux - 177.78).abs() < 0.01);
+    }
+
+    #[test]
+    fn test_calculate_lux_ir_ratio_is_integer_like_arduino() {
+        // ir >= raw: ratio 2, factor 1 - 0.033 * 2 = 0.934; 177.78 * 0.934 = 166.04.
+        let lux = calculate_lux(2000, 1000, Gain::Gain18x, Resolution::Res16Bit);
+        assert!((lux - 166.04).abs() < 0.01);
+        // ir = 1999 still gives ratio 1: factor 0.967, 171.91.
+        let lux = calculate_lux(1999, 1000, Gain::Gain18x, Resolution::Res16Bit);
+        assert!((lux - 171.91).abs() < 0.01);
     }
 
     #[test]
