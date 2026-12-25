@@ -4,7 +4,10 @@
 
 use crate::i2c_device::probe;
 use crate::{Error, I2cDevice, Result, addresses};
+#[cfg(feature = "blocking")]
 use embedded_hal::i2c::I2c;
+#[cfg(not(feature = "blocking"))]
+use embedded_hal_async::i2c::I2c;
 
 /// Predefined power levels for the vibration motor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -71,39 +74,6 @@ where
     /// Default vibration frequency in Hz.
     pub const DEFAULT_FREQUENCY: u32 = 1000;
 
-    /// Create a new Vibro instance with the default address.
-    pub fn new(i2c: I2C) -> Result<Self, E> {
-        Self::new_with_address(i2c, addresses::VIBRO)
-    }
-
-    /// Discover if a Vibro module is connected.
-    ///
-    /// Probes the default/match addresses and returns the first one that ACKs.
-    pub fn discover(i2c: &mut I2C) -> Result<u8, E> {
-        let addresses = [addresses::VIBRO];
-        for &addr in &addresses {
-            if probe(i2c, addr).is_ok() {
-                return Ok(addr);
-            }
-        }
-        probe(i2c, addresses[0])
-            .map(|_| addresses[0])
-            .map_err(Error::I2c)
-    }
-
-    /// Create a new Vibro instance with a custom address.
-    pub fn new_with_address(i2c: I2C, address: u8) -> Result<Self, E> {
-        let mut vibro = Self {
-            device: I2cDevice::new(i2c, address),
-            frequency: Self::DEFAULT_FREQUENCY,
-        };
-
-        // Ensure motor is off on init
-        vibro.off()?;
-
-        Ok(vibro)
-    }
-
     /// Get the I2C address.
     pub fn address(&self) -> u8 {
         self.device.address
@@ -119,14 +89,62 @@ where
         self.frequency = frequency;
     }
 
+    /// Release the I2C bus.
+    pub fn release(self) -> I2C {
+        self.device.release()
+    }
+}
+
+#[maybe_async_cfg::maybe(
+    sync(feature = "blocking", keep_self),
+    async(not(feature = "blocking"), keep_self)
+)]
+impl<I2C, E> Vibro<I2C>
+where
+    I2C: I2c<Error = E>,
+{
+    /// Create a new Vibro instance with the default address.
+    pub async fn new(i2c: I2C) -> Result<Self, E> {
+        Self::new_with_address(i2c, addresses::VIBRO).await
+    }
+
+    /// Discover if a Vibro module is connected.
+    ///
+    /// Probes the default/match addresses and returns the first one that ACKs.
+    pub async fn discover(i2c: &mut I2C) -> Result<u8, E> {
+        let addresses = [addresses::VIBRO];
+        for &addr in &addresses {
+            if probe(i2c, addr).await.is_ok() {
+                return Ok(addr);
+            }
+        }
+        probe(i2c, addresses[0])
+            .await
+            .map(|_| addresses[0])
+            .map_err(Error::I2c)
+    }
+
+    /// Create a new Vibro instance with a custom address.
+    pub async fn new_with_address(i2c: I2C, address: u8) -> Result<Self, E> {
+        let mut vibro = Self {
+            device: I2cDevice::new(i2c, address),
+            frequency: Self::DEFAULT_FREQUENCY,
+        };
+
+        // Ensure motor is off on init
+        vibro.off().await?;
+
+        Ok(vibro)
+    }
+
     /// Turn on the vibration motor.
     ///
     /// # Arguments
     ///
     /// * `duration_ms` - Duration in milliseconds (0xFFFF for indefinite)
     /// * `power` - Power level
-    pub fn on(&mut self, duration_ms: u16, power: PowerLevel) -> Result<(), E> {
-        self.on_with_power(duration_ms, power.value())
+    pub async fn on(&mut self, duration_ms: u16, power: PowerLevel) -> Result<(), E> {
+        self.on_with_power(duration_ms, power.value()).await
     }
 
     /// Turn on the vibration motor with a custom power level.
@@ -135,7 +153,7 @@ where
     ///
     /// * `duration_ms` - Duration in milliseconds (0xFFFF for indefinite)
     /// * `power` - Power level (0-100)
-    pub fn on_with_power(&mut self, duration_ms: u16, power: u8) -> Result<(), E> {
+    pub async fn on_with_power(&mut self, duration_ms: u16, power: u8) -> Result<(), E> {
         let freq_bytes = self.frequency.to_le_bytes();
         let duration_bytes = (duration_ms as u32).to_le_bytes();
         let power_bytes = (power as u32).to_le_bytes();
@@ -155,25 +173,25 @@ where
             power_bytes[3],
         ];
 
-        self.device.write(&data)?;
+        self.device.write(&data).await?;
         Ok(())
     }
 
     /// Turn on the vibration motor indefinitely.
-    pub fn on_continuous(&mut self, power: PowerLevel) -> Result<(), E> {
-        self.on(0xFFFF, power)
+    pub async fn on_continuous(&mut self, power: PowerLevel) -> Result<(), E> {
+        self.on(0xFFFF, power).await
     }
 
     /// Turn off the vibration motor.
-    pub fn off(&mut self) -> Result<(), E> {
+    pub async fn off(&mut self) -> Result<(), E> {
         let data = [0u8; 8];
-        self.device.write(&data)?;
+        self.device.write(&data).await?;
         Ok(())
     }
 
     /// Alias for `off()`.
-    pub fn stop(&mut self) -> Result<(), E> {
-        self.off()
+    pub async fn stop(&mut self) -> Result<(), E> {
+        self.off().await
     }
 
     /// Vibrate in a pattern (pulse).
@@ -182,12 +200,7 @@ where
     ///
     /// * `on_ms` - Vibration duration in milliseconds
     /// * `power` - Power level
-    pub fn pulse(&mut self, on_ms: u16, power: PowerLevel) -> Result<(), E> {
-        self.on(on_ms, power)
-    }
-
-    /// Release the I2C bus.
-    pub fn release(self) -> I2C {
-        self.device.release()
+    pub async fn pulse(&mut self, on_ms: u16, power: PowerLevel) -> Result<(), E> {
+        self.on(on_ms, power).await
     }
 }

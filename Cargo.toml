@@ -14,6 +14,8 @@ rust-version = "1.85"
 
 [dependencies]
 embedded-hal = "1.0"
+embedded-hal-async = "1.0"
+maybe-async-cfg = "0.2"
 libm = "0.2"
 hs3003 = "0.1.1"
 
@@ -21,7 +23,11 @@ hs3003 = "0.1.1"
 embedded-hal-mock = "0.11"
 
 [features]
-default = []
+default = ["blocking"]
+# Blocking `embedded-hal` 1.0 API (the default). Disabling it (`default-features = false`) switches
+# every driver method to its `embedded-hal-async` counterpart instead. The two modes are mutually
+# exclusive: with both, blocking wins. See `.agents/notes/async-design.md`.
+blocking = []
 # Enable defmt debug formatting
 defmt = ["dep:defmt"]
 

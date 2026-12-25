@@ -47,43 +47,73 @@
 #![warn(missing_docs)]
 #![deny(unsafe_code)]
 
+#[cfg(feature = "blocking")]
 mod buttons;
+#[cfg(feature = "blocking")]
 mod buzzer;
 mod color;
+#[cfg(feature = "blocking")]
 mod distance;
 mod error;
+#[cfg(feature = "blocking")]
 mod hub;
 mod i2c_device;
+#[cfg(feature = "blocking")]
 mod joystick;
+#[cfg(feature = "blocking")]
 mod knob;
+#[cfg(feature = "blocking")]
 mod latch_relay;
+#[cfg(feature = "blocking")]
 mod led_matrix;
+#[cfg(feature = "blocking")]
 mod light;
+#[cfg(feature = "blocking")]
 mod motors;
+#[cfg(feature = "blocking")]
 mod movement;
+#[cfg(feature = "blocking")]
 mod opto_relay;
+#[cfg(feature = "blocking")]
 mod pixels;
+#[cfg(feature = "blocking")]
 mod pressure;
+#[cfg(feature = "blocking")]
 mod thermo;
 mod vibro;
 
+#[cfg(feature = "blocking")]
 pub use buttons::{ButtonLed, ButtonState, Buttons};
+#[cfg(feature = "blocking")]
 pub use buzzer::{Buzzer, Note};
 pub use color::Color;
+#[cfg(feature = "blocking")]
 pub use distance::Distance;
 pub use error::{Error, Result};
+#[cfg(feature = "blocking")]
 pub use hub::{Hub, HubPort};
 pub use i2c_device::I2cDevice;
+#[cfg(feature = "blocking")]
 pub use joystick::Joystick;
+#[cfg(feature = "blocking")]
 pub use knob::Knob;
+#[cfg(feature = "blocking")]
 pub use latch_relay::LatchRelay;
+#[cfg(feature = "blocking")]
 pub use led_matrix::{DisplayMode, LedMatrix};
+#[cfg(feature = "blocking")]
 pub use light::{Gain, Light, LightMeasurement, MeasurementRate, Resolution};
+#[cfg(feature = "blocking")]
 pub use motors::{DecayMode, Motors};
+#[cfg(feature = "blocking")]
 pub use movement::{Movement, MovementValues};
+#[cfg(feature = "blocking")]
 pub use opto_relay::OptoRelay;
+#[cfg(feature = "blocking")]
 pub use pixels::Pixels;
+#[cfg(feature = "blocking")]
 pub use pressure::Pressure;
+#[cfg(feature = "blocking")]
 pub use thermo::{Hs3003Error, Thermo, ThermoMeasurement, ThermoVariant};
 pub use vibro::{PowerLevel, Vibro};
 
