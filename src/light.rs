@@ -251,6 +251,10 @@ const POLLS_BEFORE_TIMEOUT: u32 = 5000;
 /// `MAIN_STATUS` bit 3: new data in the ALS/colour registers.
 const STATUS_DATA_READY: u8 = 0x08;
 
+/// `MAIN_STATUS` bit 5: power-on event, the sensor was reset (a brown-out, for example) and its
+/// registers are back at their defaults. Reading the status register clears it.
+const STATUS_POWER_ON: u8 = 0x20;
+
 /// Driver for the Modulino Light module (LTR-381RGB sensor).
 pub struct Light<I2C> {
     i2c: I2C,
@@ -385,8 +389,9 @@ where
 
     /// Read all sensor values including calculated Lux.
     ///
-    /// Waits until `MAIN_STATUS` bit 3 reports new data (at most 5000
-    /// polls, then [`Error::Timeout`]), then reads IR, green, red and blue (`0x0A..0x15`) in one
+    /// Returns [`Error::DeviceReset`] when `MAIN_STATUS` bit 5 reports a power-on event (the
+    /// sensor lost its configuration; call [`Light::init`] again). Otherwise waits until bit 3
+    /// reports new data (at most 5000 polls, then [`Error::Timeout`]), then reads IR, green, red and blue (`0x0A..0x15`) in one
     /// 12-byte transaction, so all four come from the same conversion. Arduino_Modulino reads
     /// the same way (it also waits for bit 3). `init` leaves the sensor in RGB mode, where the
     /// IR channel is valid too (checked on the bench against the Arduino library).
@@ -397,6 +402,11 @@ where
             self.i2c
                 .write_read(self.address, &[Self::REG_MAIN_STATUS], &mut status)
                 .map_err(Error::I2c)?;
+            if status[0] & STATUS_POWER_ON != 0 {
+                // Arduino_LTR381RGB `available()` resets and runs `begin()` here. The registers
+                // are back at their defaults (gain, rate and `MAIN_CTRL`), so tell the caller.
+                return Err(Error::DeviceReset);
+            }
             if status[0] & STATUS_DATA_READY != 0 {
                 break;
             }
@@ -662,6 +672,25 @@ mod tests {
         let mut light = Light::new(i2c.clone());
         let lux = light.lux().unwrap();
         assert!((lux - 236.09).abs() < 0.01, "{lux}");
+        i2c.done();
+    }
+
+    #[test]
+    fn test_light_read_reports_power_on_event() {
+        // Bit 5 wins over bit 3: data after a reset is not valid.
+        let expectations = [status(0x28)];
+        let mut i2c = I2cMock::new(&expectations);
+        let mut light = Light::new(i2c.clone());
+        assert!(matches!(light.read(), Err(Error::DeviceReset)));
+        i2c.done();
+    }
+
+    #[test]
+    fn test_light_read_reports_power_on_event_while_polling() {
+        let expectations = [status(0x00), status(0x20)];
+        let mut i2c = I2cMock::new(&expectations);
+        let mut light = Light::new(i2c.clone());
+        assert!(matches!(light.read(), Err(Error::DeviceReset)));
         i2c.done();
     }
 }

@@ -20,6 +20,10 @@ pub enum Error<E> {
     Timeout,
     /// Data transmission error
     DataError,
+    /// The device reported a power-on event: it was reset and lost its configuration.
+    ///
+    /// Call the driver's `init` again. `Light` returns this when `MAIN_STATUS` bit 5 is set.
+    DeviceReset,
 }
 
 impl<E> From<E> for Error<E> {
@@ -38,6 +42,9 @@ impl<E: fmt::Debug> fmt::Display for Error<E> {
             Error::OutOfRange => write!(f, "Value out of range"),
             Error::Timeout => write!(f, "Operation timed out"),
             Error::DataError => write!(f, "Data transmission error"),
+            Error::DeviceReset => {
+                write!(f, "Device was reset (power-on event); initialize it again")
+            }
         }
     }
 }
