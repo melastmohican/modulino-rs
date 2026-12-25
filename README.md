@@ -263,7 +263,8 @@ let measurement = light.read()?;
 println!("Lux: {:.2}", measurement.lux);
 println!("Color: {}", measurement.color_name()); // e.g. "VIVID RED"
 
-// Access raw RGB and IR channels
+// Access the RGB and IR channels (raw ADC counts: 0..65534 at the default 16-bit
+// resolution, not Arduino's 0..255)
 println!("Red: {}, Green: {}, Blue: {}, IR: {}", 
     measurement.red, measurement.green, measurement.blue, measurement.ir);
 ```

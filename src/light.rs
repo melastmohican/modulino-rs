@@ -16,14 +16,19 @@ use embedded_hal::i2c::I2c;
 /// Measurement result from the Light sensor.
 #[derive(Debug, Clone, Copy, Default)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
+///
+/// The red, green, blue and infrared values are raw ADC counts, not the 0 to 255 values that
+/// Arduino's `getColor()` returns. At the default 16-bit resolution they range from 0 to 65534;
+/// at 20 bit they go up to 1048575. To get Arduino's 0 to 255, compute
+/// `count * 255 / res.max_value()` (see [`Resolution::max_value`]).
 pub struct LightMeasurement {
-    /// Red channel value
+    /// Red channel, raw ADC counts.
     pub red: u32,
-    /// Green channel value
+    /// Green channel, raw ADC counts.
     pub green: u32,
-    /// Blue channel value
+    /// Blue channel, raw ADC counts.
     pub blue: u32,
-    /// Infrared channel value
+    /// Infrared channel, raw ADC counts.
     pub ir: u32,
     /// Raw ambient light (Green channel)
     pub raw_lux: u32,
@@ -33,6 +38,11 @@ pub struct LightMeasurement {
 
 impl LightMeasurement {
     /// Get the approximate color name for this measurement.
+    ///
+    /// The channels are normalised by 65534, the 16-bit maximum that `init` configures (and that
+    /// Arduino_LTR381RGB uses at its default). After
+    /// [`Light::set_config`] with a higher resolution the counts are larger, every channel
+    /// clamps toward 1.0 and the name drifts to white. Use 16-bit resolution for color names.
     pub fn color_name(&self) -> ColorName {
         ColorName::from_rgb(self.red, self.green, self.blue)
     }
@@ -325,7 +335,10 @@ where
 
     /// Enable or disable the sensor measurements.
     pub fn enable(&mut self, enabled: bool) -> Result<(), E> {
-        let val = if enabled { 0x06 } else { 0x00 }; // 0x06 = RGB + ALS
+        // `MAIN_CTRL` bit 1 enables measuring, bit 2 selects colour-sensor (RGB) mode instead of
+        // ALS-only mode (Arduino_LTR381RGB: `enableRGB` writes 0x06, `enableALS` 0x02).
+        // Bench (Dec 2026): IR is valid in RGB mode too, so one mode serves all four channels.
+        let val = if enabled { 0x06 } else { 0x00 };
         self.i2c
             .write(self.address, &[Self::REG_MAIN_CTRL, val])
             .map_err(Error::I2c)
