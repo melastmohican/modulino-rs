@@ -230,6 +230,17 @@ pub enum MeasurementRate {
     Rate2000ms = 0x07,
 }
 
+/// How often the first write after a read is repeated (see `Light::init`; same value and reason
+/// as in `distance.rs`).
+const WRITES_AFTER_READ: usize = 3;
+
+/// Status polls before a measurement gives up. One poll takes about 0.4 ms at 100 kHz, so this
+/// covers the longest conversion (20 bit, 400 ms) with a margin at 100 kHz and 400 kHz.
+const POLLS_BEFORE_TIMEOUT: u32 = 5000;
+
+/// `MAIN_STATUS` bit 3: new data in the ALS/colour registers.
+const STATUS_DATA_READY: u8 = 0x08;
+
 /// Driver for the Modulino Light module (LTR-381RGB sensor).
 pub struct Light<I2C> {
     i2c: I2C,
@@ -249,8 +260,6 @@ where
     const REG_MAIN_STATUS: u8 = 0x07;
     const REG_DATA_IR: u8 = 0x0A;
     const REG_DATA_GREEN: u8 = 0x0D;
-    const REG_DATA_RED: u8 = 0x10;
-    const REG_DATA_BLUE: u8 = 0x13;
 
     /// Create a new Light instance.
     pub fn new(i2c: I2C) -> Self {
@@ -299,8 +308,13 @@ where
             .write_read(self.address, &[Self::REG_MAIN_STATUS], &mut status)
             .map_err(Error::I2c)?;
 
-        // Default config: 18x gain, 16-bit res, 25ms rate (Standard Arduino Modulino)
-        self.set_gain(Gain::Gain18x)?;
+        // Default config: 18x gain, 16-bit res, 25ms rate (Standard Arduino Modulino).
+        // The gain write directly follows the status read. On the rp235x-hal at 100 kHz such a
+        // write is lost without an error (bench 24 Dec 2026: gain and rate read back as the chip
+        // defaults `0x01` and `0x22`), so it is repeated. The writes after it follow writes.
+        for _ in 0..WRITES_AFTER_READ {
+            self.set_gain(Gain::Gain18x)?;
+        }
         self.set_config(Resolution::Res16Bit, MeasurementRate::Rate25ms)?;
 
         // Enable RGB mode
@@ -350,24 +364,43 @@ where
     ///
     /// Matches Arduino_LTR381RGB: the IR correction uses an integer ratio
     /// `ir / green`, so it only applies when IR is at least the green count.
-    /// Unlike Arduino the result is not truncated to an integer.
+    /// Unlike Arduino the result is not truncated to an integer. It waits for new data like
+    /// [`Light::read`], so IR and green come from the same conversion.
     pub fn lux(&mut self) -> Result<f32, E> {
-        let ir = self.ir()?;
-        let raw_lux = self.raw_lux()?;
-        Ok(calculate_lux(
-            ir,
-            raw_lux,
-            self.current_gain,
-            self.current_res,
-        ))
+        Ok(self.read()?.lux)
     }
 
     /// Read all sensor values including calculated Lux.
+    ///
+    /// Waits until `MAIN_STATUS` bit 3 reports new data (at most 5000
+    /// polls, then [`Error::Timeout`]), then reads IR, green, red and blue (`0x0A..0x15`) in one
+    /// 12-byte transaction, so all four come from the same conversion. Arduino_Modulino reads
+    /// the same way (it also waits for bit 3). `init` leaves the sensor in RGB mode, where the
+    /// IR channel is valid too (checked on the bench against the Arduino library).
     pub fn read(&mut self) -> Result<LightMeasurement, E> {
-        let ir = self.ir()?;
-        let green = self.read_channel(Self::REG_DATA_GREEN)?;
-        let red = self.read_channel(Self::REG_DATA_RED)?;
-        let blue = self.read_channel(Self::REG_DATA_BLUE)?;
+        let mut polls = 0;
+        loop {
+            let mut status = [0u8; 1];
+            self.i2c
+                .write_read(self.address, &[Self::REG_MAIN_STATUS], &mut status)
+                .map_err(Error::I2c)?;
+            if status[0] & STATUS_DATA_READY != 0 {
+                break;
+            }
+            polls += 1;
+            if polls >= POLLS_BEFORE_TIMEOUT {
+                return Err(Error::Timeout);
+            }
+        }
+
+        let mut buf = [0u8; 12];
+        self.i2c
+            .write_read(self.address, &[Self::REG_DATA_IR], &mut buf)
+            .map_err(Error::I2c)?;
+        let channel = |i: usize| -> u32 {
+            (buf[i] as u32) | ((buf[i + 1] as u32) << 8) | ((buf[i + 2] as u32) << 16)
+        };
+        let (ir, green, red, blue) = (channel(0), channel(3), channel(6), channel(9));
 
         Ok(LightMeasurement {
             ir,
@@ -545,13 +578,22 @@ mod tests {
         );
     }
 
+    fn status(v: u8) -> Transaction {
+        Transaction::write_read(addresses::LIGHT, vec![0x07], vec![v])
+    }
+
     #[test]
     fn test_light_read() {
+        // One status poll, then one 12-byte read: IR, green, red, blue (3 bytes each, LSB first).
         let expectations = [
-            Transaction::write_read(addresses::LIGHT, vec![0x0A], vec![0x01, 0x02, 0x00]),
-            Transaction::write_read(addresses::LIGHT, vec![0x0D], vec![0x03, 0x04, 0x00]),
-            Transaction::write_read(addresses::LIGHT, vec![0x10], vec![0x05, 0x06, 0x00]),
-            Transaction::write_read(addresses::LIGHT, vec![0x13], vec![0x07, 0x08, 0x00]),
+            status(0x08),
+            Transaction::write_read(
+                addresses::LIGHT,
+                vec![0x0A],
+                vec![
+                    0x01, 0x02, 0x00, 0x03, 0x04, 0x00, 0x05, 0x06, 0x00, 0x07, 0x08, 0x00,
+                ],
+            ),
         ];
         let mut i2c = I2cMock::new(&expectations);
         let mut light = Light::new(i2c.clone());
@@ -563,6 +605,50 @@ mod tests {
         assert_eq!(meas.blue, 0x0807);
         assert_eq!(meas.raw_lux, 0x0403);
 
+        i2c.done();
+    }
+
+    #[test]
+    fn test_light_read_waits_for_data_ready() {
+        // Bit 3 clear twice (status 0x10 and 0x00), then set; the 12-byte read follows.
+        let expectations = [
+            status(0x10),
+            status(0x00),
+            status(0x18),
+            Transaction::write_read(addresses::LIGHT, vec![0x0A], vec![0; 12]),
+        ];
+        let mut i2c = I2cMock::new(&expectations);
+        let mut light = Light::new(i2c.clone());
+        let meas = light.read().unwrap();
+        assert_eq!(meas.lux, 0.0);
+        i2c.done();
+    }
+
+    #[test]
+    fn test_light_read_times_out() {
+        let expectations: std::vec::Vec<Transaction> =
+            (0..POLLS_BEFORE_TIMEOUT).map(|_| status(0x00)).collect();
+        let mut i2c = I2cMock::new(&expectations);
+        let mut light = Light::new(i2c.clone());
+        assert!(matches!(light.read(), Err(Error::Timeout)));
+        i2c.done();
+    }
+
+    #[test]
+    fn test_light_lux_uses_one_conversion() {
+        // IR 34, green 1328 at 18x gain and 16 bit: 236.09 lux (Arduino bench value 236).
+        let expectations = [
+            status(0x08),
+            Transaction::write_read(
+                addresses::LIGHT,
+                vec![0x0A],
+                vec![34, 0, 0, 0x30, 0x05, 0, 0, 0, 0, 0, 0, 0],
+            ),
+        ];
+        let mut i2c = I2cMock::new(&expectations);
+        let mut light = Light::new(i2c.clone());
+        let lux = light.lux().unwrap();
+        assert!((lux - 236.09).abs() < 0.01, "{lux}");
         i2c.done();
     }
 }
