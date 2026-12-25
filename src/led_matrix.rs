@@ -70,6 +70,10 @@ where
     ///
     /// This queries the current mode on the device and performs the appropriate
     /// mode-switch payload write.
+    ///
+    /// Do not repeat the call's write to work around a lost write: the first payload already
+    /// switches the device to the other frame size, and a second one of the old size desyncs
+    /// the firmware and holds the bus until the module is power cycled (bench, Dec 2026).
     pub fn set_mode(&mut self, mode: DisplayMode) -> Result<(), E> {
         // Query the current mode from the device by reading 4 bytes (1 pinstrap + 3 identifier)
         let mut query_buf = [0u8; 4];

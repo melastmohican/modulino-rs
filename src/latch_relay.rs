@@ -71,6 +71,10 @@ where
     }
 
     /// Turn the relay on.
+    ///
+    /// The module's firmware ignores a command that arrives while the relay is still switching.
+    /// Bench (Pico 2, Dec 2026): commands 100 ms apart were dropped about half the time, 500 ms
+    /// apart all landed. Leave about 500 ms between `on` and `off`.
     pub fn on(&mut self) -> Result<(), E> {
         let data = [1u8, 0, 0];
         self.device.write(&data)?;
@@ -78,6 +82,8 @@ where
     }
 
     /// Turn the relay off.
+    ///
+    /// Leave about 500 ms between commands; see [`on`](Self::on).
     pub fn off(&mut self) -> Result<(), E> {
         let data = [0u8, 0, 0];
         self.device.write(&data)?;

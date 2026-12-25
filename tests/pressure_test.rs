@@ -7,7 +7,10 @@ fn test_pressure_init_and_read() {
     let expectations = [
         // init() -> WHO_AM_I (0x0F)
         I2cTransaction::write_read(addr, vec![0x0F], vec![0xB1]),
-        // init() -> CTRL_REG1 (0x10) = 0x22 (10Hz, BDU)
+        // init() -> CTRL_REG1 (0x10) = 0x22 (10Hz, BDU), three times: the write follows a
+        // write_read, which lost the first write on the rp235x-hal for Distance and Light
+        I2cTransaction::write(addr, vec![0x10, 0x22]),
+        I2cTransaction::write(addr, vec![0x10, 0x22]),
         I2cTransaction::write(addr, vec![0x10, 0x22]),
         // pressure() -> OUT_P_XL (0x28)
         I2cTransaction::write_read(addr, vec![0x28], vec![0x00, 0x00, 0x01]), // raw = 0x010000 = 65536

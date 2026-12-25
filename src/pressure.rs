@@ -72,10 +72,15 @@ where
             return Err(Error::DeviceNotFound);
         }
 
-        // Set ODR to 10Hz, enable block data update
-        self.i2c
-            .write(self.address, &[Self::REG_CTRL_REG1, 0x22])
-            .map_err(Error::I2c)?;
+        // Set ODR to 10Hz, enable block data update. This write follows a `write_read`; on the
+        // rp235x-hal at 100 kHz that pattern lost the first write for the Distance and Light
+        // modules (bench, Dec 2026), so the idempotent write is repeated. EXPERIMENTAL: no
+        // Modulino Pressure board exists, so this has never run on hardware.
+        for _ in 0..3 {
+            self.i2c
+                .write(self.address, &[Self::REG_CTRL_REG1, 0x22])
+                .map_err(Error::I2c)?;
+        }
 
         Ok(())
     }
