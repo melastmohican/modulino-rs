@@ -1,8 +1,13 @@
+mod support;
+
 use embedded_hal_mock::eh1::i2c::{Mock as I2cMock, Transaction as I2cTransaction};
 use modulino::{PowerLevel, Vibro};
 
-#[test]
-fn test_vibro_control() {
+#[maybe_async_cfg::maybe(
+    sync(feature = "blocking", keep_self),
+    async(not(feature = "blocking"), keep_self)
+)]
+async fn vibro_control() {
     let addr = 0x38;
 
     let expectations = [
@@ -23,10 +28,12 @@ fn test_vibro_control() {
     ];
 
     let i2c = I2cMock::new(&expectations);
-    let mut vibro = Vibro::new(i2c).unwrap();
+    let mut vibro = Vibro::new(i2c).await.unwrap();
 
-    vibro.on(500, PowerLevel::Medium).unwrap();
-    vibro.off().unwrap();
+    vibro.on(500, PowerLevel::Medium).await.unwrap();
+    vibro.off().await.unwrap();
 
     vibro.release().done();
 }
+
+modulino_test!(test_vibro_control, vibro_control);

@@ -94,6 +94,7 @@ checksum = "f9a0f04f8886106faf281c47b6a0e4054a369baedaf63591fdb8da9761f3f379"
 dependencies = [
  "embedded-hal 0.2.7",
  "embedded-hal 1.0.0",
+ "embedded-hal-async",
  "embedded-hal-nb",
  "embedded-time",
  "nb 1.1.0",
@@ -188,6 +189,7 @@ dependencies = [
  "hs3003",
  "libm",
  "maybe-async-cfg",
+ "pollster",
 ]
 
 [[package]]
@@ -266,6 +268,12 @@ checksum = "071dfc062690e90b734c0b2273ce72ad0ffa95f0c74596bc250dcfd960262841"
 dependencies = [
  "autocfg",
 ]
+
+[[package]]
+name = "pollster"
+version = "1.0.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7e9b9cf600136f5b976fbc5727d58c26e1ecab8ee23088d44ef1c7af793550ab"
 
 [[package]]
 name = "proc-macro-error-attr2"

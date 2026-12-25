@@ -20,7 +20,9 @@ libm = "0.2"
 hs3003 = "0.1.1"
 
 [dev-dependencies]
-embedded-hal-mock = "0.11"
+embedded-hal-mock = { version = "0.11.1", features = ["embedded-hal-async"] }
+maybe-async-cfg = "0.2"
+pollster = "1"
 
 [features]
 default = ["blocking"]
@@ -38,3 +40,8 @@ optional = true
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
+
+# Not yet converted to async; removed with the gate in `src/lib.rs` (backlog: async-simple-drivers).
+[[example]]
+name = "multiplexer"
+required-features = ["blocking"]
