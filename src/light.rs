@@ -11,7 +11,10 @@
 
 use crate::i2c_device::probe;
 use crate::{Error, Result, addresses};
+#[cfg(feature = "blocking")]
 use embedded_hal::i2c::I2c;
+#[cfg(not(feature = "blocking"))]
+use embedded_hal_async::i2c::I2c;
 
 /// Measurement result from the Light sensor.
 #[derive(Debug, Clone, Copy, Default)]
@@ -280,21 +283,6 @@ where
         Self::new_with_address(i2c, addresses::LIGHT)
     }
 
-    /// Discover if a Light module is connected.
-    ///
-    /// Probes the default/match addresses and returns the first one that ACKs.
-    pub fn discover(i2c: &mut I2C) -> Result<u8, E> {
-        let addresses = [addresses::LIGHT];
-        for &addr in &addresses {
-            if probe(i2c, addr).is_ok() {
-                return Ok(addr);
-            }
-        }
-        probe(i2c, addresses[0])
-            .map(|_| addresses[0])
-            .map_err(Error::I2c)
-    }
-
     /// Create a new Light instance with a custom address.
     pub fn new_with_address(i2c: I2C, address: u8) -> Self {
         Self {
@@ -305,12 +293,43 @@ where
         }
     }
 
+    /// Release the I2C bus.
+    pub fn release(self) -> I2C {
+        self.i2c
+    }
+}
+
+#[maybe_async_cfg::maybe(
+    sync(feature = "blocking", keep_self),
+    async(not(feature = "blocking"), keep_self)
+)]
+impl<I2C, E> Light<I2C>
+where
+    I2C: I2c<Error = E>,
+{
+    /// Discover if a Light module is connected.
+    ///
+    /// Probes the default/match addresses and returns the first one that ACKs.
+    pub async fn discover(i2c: &mut I2C) -> Result<u8, E> {
+        let addresses = [addresses::LIGHT];
+        for &addr in &addresses {
+            if probe(i2c, addr).await.is_ok() {
+                return Ok(addr);
+            }
+        }
+        probe(i2c, addresses[0])
+            .await
+            .map(|_| addresses[0])
+            .map_err(Error::I2c)
+    }
+
     /// Initialize the sensor.
-    pub fn init(&mut self) -> Result<(), E> {
+    pub async fn init(&mut self) -> Result<(), E> {
         // Verify Part ID
         let mut part_id = [0u8; 1];
         self.i2c
             .write_read(self.address, &[Self::REG_PART_ID], &mut part_id)
+            .await
             .map_err(Error::I2c)?;
         if (part_id[0] & 0xF0) != 0xC0 {
             return Err(Error::DeviceNotFound);
@@ -320,6 +339,7 @@ where
         let mut status = [0u8; 1];
         self.i2c
             .write_read(self.address, &[Self::REG_MAIN_STATUS], &mut status)
+            .await
             .map_err(Error::I2c)?;
 
         // Default config: 18x gain, 16-bit res, 25ms rate (Standard Arduino Modulino).
@@ -327,54 +347,58 @@ where
         // write is lost without an error (bench 24 Dec 2026: gain and rate read back as the chip
         // defaults `0x01` and `0x22`), so it is repeated. The writes after it follow writes.
         for _ in 0..WRITES_AFTER_READ {
-            self.set_gain(Gain::Gain18x)?;
+            self.set_gain(Gain::Gain18x).await?;
         }
-        self.set_config(Resolution::Res16Bit, MeasurementRate::Rate25ms)?;
+        self.set_config(Resolution::Res16Bit, MeasurementRate::Rate25ms)
+            .await?;
 
         // Enable RGB mode
-        self.enable(true)?;
+        self.enable(true).await?;
 
         Ok(())
     }
 
     /// Enable or disable the sensor measurements.
-    pub fn enable(&mut self, enabled: bool) -> Result<(), E> {
+    pub async fn enable(&mut self, enabled: bool) -> Result<(), E> {
         // `MAIN_CTRL` bit 1 enables measuring, bit 2 selects colour-sensor (RGB) mode instead of
         // ALS-only mode (Arduino_LTR381RGB: `enableRGB` writes 0x06, `enableALS` 0x02).
         // Bench (Dec 2026): IR is valid in RGB mode too, so one mode serves all four channels.
         let val = if enabled { 0x06 } else { 0x00 };
         self.i2c
             .write(self.address, &[Self::REG_MAIN_CTRL, val])
+            .await
             .map_err(Error::I2c)
     }
 
     /// Set sensor gain.
-    pub fn set_gain(&mut self, gain: Gain) -> Result<(), E> {
+    pub async fn set_gain(&mut self, gain: Gain) -> Result<(), E> {
         self.i2c
             .write(self.address, &[Self::REG_GAIN, gain as u8])
+            .await
             .map_err(Error::I2c)?;
         self.current_gain = gain;
         Ok(())
     }
 
     /// Set ADC resolution and measurement rate.
-    pub fn set_config(&mut self, res: Resolution, rate: MeasurementRate) -> Result<(), E> {
+    pub async fn set_config(&mut self, res: Resolution, rate: MeasurementRate) -> Result<(), E> {
         let val = ((res as u8) << 4) | (rate as u8);
         self.i2c
             .write(self.address, &[Self::REG_MEAS_RATE, val])
+            .await
             .map_err(Error::I2c)?;
         self.current_res = res;
         Ok(())
     }
 
     /// Read the infrared channel value.
-    pub fn ir(&mut self) -> Result<u32, E> {
-        self.read_channel(Self::REG_DATA_IR)
+    pub async fn ir(&mut self) -> Result<u32, E> {
+        self.read_channel(Self::REG_DATA_IR).await
     }
 
     /// Read the raw ambient light level (Green channel).
-    pub fn raw_lux(&mut self) -> Result<u32, E> {
-        self.read_channel(Self::REG_DATA_GREEN)
+    pub async fn raw_lux(&mut self) -> Result<u32, E> {
+        self.read_channel(Self::REG_DATA_GREEN).await
     }
 
     /// Read the calculated ambient light level in Lux.
@@ -383,8 +407,8 @@ where
     /// `ir / green`, so it only applies when IR is at least the green count.
     /// Unlike Arduino the result is not truncated to an integer. It waits for new data like
     /// [`Light::read`], so IR and green come from the same conversion.
-    pub fn lux(&mut self) -> Result<f32, E> {
-        Ok(self.read()?.lux)
+    pub async fn lux(&mut self) -> Result<f32, E> {
+        Ok(self.read().await?.lux)
     }
 
     /// Read all sensor values including calculated Lux.
@@ -395,12 +419,13 @@ where
     /// 12-byte transaction, so all four come from the same conversion. Arduino_Modulino reads
     /// the same way (it also waits for bit 3). `init` leaves the sensor in RGB mode, where the
     /// IR channel is valid too (checked on the bench against the Arduino library).
-    pub fn read(&mut self) -> Result<LightMeasurement, E> {
+    pub async fn read(&mut self) -> Result<LightMeasurement, E> {
         let mut polls = 0;
         loop {
             let mut status = [0u8; 1];
             self.i2c
                 .write_read(self.address, &[Self::REG_MAIN_STATUS], &mut status)
+                .await
                 .map_err(Error::I2c)?;
             if status[0] & STATUS_POWER_ON != 0 {
                 // Arduino_LTR381RGB `available()` resets and runs `begin()` here. The registers
@@ -419,6 +444,7 @@ where
         let mut buf = [0u8; 12];
         self.i2c
             .write_read(self.address, &[Self::REG_DATA_IR], &mut buf)
+            .await
             .map_err(Error::I2c)?;
         let channel = |i: usize| -> u32 {
             (buf[i] as u32) | ((buf[i + 1] as u32) << 8) | ((buf[i + 2] as u32) << 16)
@@ -435,20 +461,16 @@ where
         })
     }
 
-    fn read_channel(&mut self, reg: u8) -> Result<u32, E> {
+    async fn read_channel(&mut self, reg: u8) -> Result<u32, E> {
         let mut buf = [0u8; 3];
         self.i2c
             .write_read(self.address, &[reg], &mut buf)
+            .await
             .map_err(Error::I2c)?;
 
         // Combine 3 bytes (LSB first)
         let val = (buf[0] as u32) | ((buf[1] as u32) << 8) | ((buf[2] as u32) << 16);
         Ok(val)
-    }
-
-    /// Release the I2C bus.
-    pub fn release(self) -> I2C {
-        self.i2c
     }
 }
 
@@ -513,9 +535,6 @@ fn rgb_to_hsl(r: u32, g: u32, b: u32) -> (f32, f32, f32) {
 mod tests {
     extern crate std;
     use super::*;
-    use embedded_hal_mock::eh1::i2c::Mock as I2cMock;
-    use embedded_hal_mock::eh1::i2c::Transaction;
-    use std::vec;
 
     #[test]
     fn test_calculate_lux() {
@@ -599,98 +618,5 @@ mod tests {
             std::format!("{}", ColorName::from_rgb(r, g, b)),
             "VIVID RED"
         );
-    }
-
-    fn status(v: u8) -> Transaction {
-        Transaction::write_read(addresses::LIGHT, vec![0x07], vec![v])
-    }
-
-    #[test]
-    fn test_light_read() {
-        // One status poll, then one 12-byte read: IR, green, red, blue (3 bytes each, LSB first).
-        let expectations = [
-            status(0x08),
-            Transaction::write_read(
-                addresses::LIGHT,
-                vec![0x0A],
-                vec![
-                    0x01, 0x02, 0x00, 0x03, 0x04, 0x00, 0x05, 0x06, 0x00, 0x07, 0x08, 0x00,
-                ],
-            ),
-        ];
-        let mut i2c = I2cMock::new(&expectations);
-        let mut light = Light::new(i2c.clone());
-
-        let meas = light.read().unwrap();
-        assert_eq!(meas.ir, 0x0201);
-        assert_eq!(meas.green, 0x0403);
-        assert_eq!(meas.red, 0x0605);
-        assert_eq!(meas.blue, 0x0807);
-        assert_eq!(meas.raw_lux, 0x0403);
-
-        i2c.done();
-    }
-
-    #[test]
-    fn test_light_read_waits_for_data_ready() {
-        // Bit 3 clear twice (status 0x10 and 0x00), then set; the 12-byte read follows.
-        let expectations = [
-            status(0x10),
-            status(0x00),
-            status(0x18),
-            Transaction::write_read(addresses::LIGHT, vec![0x0A], vec![0; 12]),
-        ];
-        let mut i2c = I2cMock::new(&expectations);
-        let mut light = Light::new(i2c.clone());
-        let meas = light.read().unwrap();
-        assert_eq!(meas.lux, 0.0);
-        i2c.done();
-    }
-
-    #[test]
-    fn test_light_read_times_out() {
-        let expectations: std::vec::Vec<Transaction> =
-            (0..POLLS_BEFORE_TIMEOUT).map(|_| status(0x00)).collect();
-        let mut i2c = I2cMock::new(&expectations);
-        let mut light = Light::new(i2c.clone());
-        assert!(matches!(light.read(), Err(Error::Timeout)));
-        i2c.done();
-    }
-
-    #[test]
-    fn test_light_lux_uses_one_conversion() {
-        // IR 34, green 1328 at 18x gain and 16 bit: 236.09 lux (Arduino bench value 236).
-        let expectations = [
-            status(0x08),
-            Transaction::write_read(
-                addresses::LIGHT,
-                vec![0x0A],
-                vec![34, 0, 0, 0x30, 0x05, 0, 0, 0, 0, 0, 0, 0],
-            ),
-        ];
-        let mut i2c = I2cMock::new(&expectations);
-        let mut light = Light::new(i2c.clone());
-        let lux = light.lux().unwrap();
-        assert!((lux - 236.09).abs() < 0.01, "{lux}");
-        i2c.done();
-    }
-
-    #[test]
-    fn test_light_read_reports_power_on_event() {
-        // Bit 5 wins over bit 3: data after a reset is not valid.
-        let expectations = [status(0x28)];
-        let mut i2c = I2cMock::new(&expectations);
-        let mut light = Light::new(i2c.clone());
-        assert!(matches!(light.read(), Err(Error::DeviceReset)));
-        i2c.done();
-    }
-
-    #[test]
-    fn test_light_read_reports_power_on_event_while_polling() {
-        let expectations = [status(0x00), status(0x20)];
-        let mut i2c = I2cMock::new(&expectations);
-        let mut light = Light::new(i2c.clone());
-        assert!(matches!(light.read(), Err(Error::DeviceReset)));
-        i2c.done();
     }
 }

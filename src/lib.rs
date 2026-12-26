@@ -61,7 +61,6 @@ mod knob;
 mod latch_relay;
 #[cfg(feature = "blocking")]
 mod led_matrix;
-#[cfg(feature = "blocking")]
 mod light;
 #[cfg(feature = "blocking")]
 mod motors;
@@ -89,7 +88,6 @@ pub use knob::Knob;
 pub use latch_relay::LatchRelay;
 #[cfg(feature = "blocking")]
 pub use led_matrix::{DisplayMode, LedMatrix};
-#[cfg(feature = "blocking")]
 pub use light::{Gain, Light, LightMeasurement, MeasurementRate, Resolution};
 #[cfg(feature = "blocking")]
 pub use motors::{DecayMode, Motors};
