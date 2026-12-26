@@ -1,6 +1,11 @@
 //! Modulino Distance driver.
 //!
 //! The Modulino Distance module uses a VL53L4CD Time-of-Flight sensor.
+//!
+//! Only the VL53L4CD is supported. Arduino_Modulino also accepts a VL53L4ED (model id `0xECAA`,
+//! tried when the VL53L4CD init fails); on a board with that chip [`Distance::init`] returns
+//! [`Error::DeviceNotFound`](crate::Error::DeviceNotFound). VL53L4ED support waits for a Modulino with
+//! that chip to test on.
 
 use crate::i2c_device::probe;
 use crate::{Error, I2cDevice, Result, addresses};
@@ -30,7 +35,8 @@ const VL53L4CD_IDENTIFICATION_MODEL_ID: u16 = 0x010F;
 const VL53L4CD_OSC_FREQ: u16 = 0x0006;
 const VL53L4CD_RESULT_OSC_CALIBRATE_VAL: u16 = 0x00DE;
 
-/// Model id of a VL53L4CD (and of a VL53L4ED), checked by `VL53L4CD::InitSensor`.
+/// Model id of a VL53L4CD, checked by `VL53L4CD::InitSensor`. A VL53L4ED reports `0xECAA`
+/// (`vl53l4ed_class.h`), which Arduino_Modulino tries as a fallback; this driver does not.
 const VL53L4CD_MODEL_ID: u16 = 0xEBAA;
 
 /// Pause before a write that follows a read, in microseconds.
@@ -126,7 +132,8 @@ where
     /// Follows `VL53L4CD::InitSensor` and `VL53L4CD_SensorInit` of the ST driver:
     ///
     /// - [`Error::DeviceNotFound`] if the model id (`0x010F`) is not `0xEBAA`. A VL53L4ED
-    ///   reports the same id, so this does not tell the two chips apart.
+    ///   reports `0xECAA`, so a board with that chip fails here (Arduino_Modulino falls back to
+    ///   its VL53L4ED driver; this crate has none).
     /// - [`Error::Timeout`] if the sensor does not boot, or does not report data ready after
     ///   the first measurement, within 1001 polls of 1 ms. After a data-ready timeout ranging
     ///   is stopped before the error is returned.
