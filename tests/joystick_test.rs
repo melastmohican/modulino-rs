@@ -1,23 +1,26 @@
-#![cfg(feature = "blocking")]
+mod support;
 
 use embedded_hal_mock::eh1::i2c::{Mock as I2cMock, Transaction as I2cTransaction};
 use modulino::Joystick;
 
-#[test]
-fn test_joystick_update_and_read() {
+#[maybe_async_cfg::maybe(
+    sync(feature = "blocking", keep_self),
+    async(not(feature = "blocking"), keep_self)
+)]
+async fn joystick_update_and_read() {
     let addr = 0x2C;
 
     let expectations = [
-        // 1. Joystick::new() calls update()
+        // 1. Joystick::new().await calls update()
         // Simulate: Pinstrap=0x58, X=128 (center), Y=128 (center), Button=0
         I2cTransaction::read(addr, vec![0x58, 128, 128, 0]),
-        // 2. joystick.update()
+        // 2. joystick.update().await
         // Simulate: Pinstrap=0x58, X=255 (max right), Y=0 (max down), Button=1 (pressed)
         I2cTransaction::read(addr, vec![0x58, 255, 0, 1]),
     ];
 
     let i2c = I2cMock::new(&expectations);
-    let mut joystick = Joystick::new(i2c).unwrap();
+    let mut joystick = Joystick::new(i2c).await.unwrap();
 
     // Check initial state (centered)
     assert_eq!(joystick.x(), 0);
@@ -25,7 +28,7 @@ fn test_joystick_update_and_read() {
     assert!(!joystick.button_pressed());
 
     // Update and check new state
-    assert!(joystick.update().unwrap());
+    assert!(joystick.update().await.unwrap());
 
     // 255 -> -127 (Max negative under aligned sign scheme)
     // 0 -> -128 (Max negative due to signed 8-bit overflow of 128)
@@ -36,8 +39,13 @@ fn test_joystick_update_and_read() {
     joystick.release().done();
 }
 
-#[test]
-fn test_joystick_deadzone() {
+modulino_test!(test_joystick_update_and_read, joystick_update_and_read);
+
+#[maybe_async_cfg::maybe(
+    sync(feature = "blocking", keep_self),
+    async(not(feature = "blocking"), keep_self)
+)]
+async fn joystick_deadzone() {
     let addr = 0x2C;
 
     let expectations = [
@@ -49,9 +57,9 @@ fn test_joystick_deadzone() {
     ];
 
     let i2c = I2cMock::new(&expectations);
-    let mut joystick = Joystick::new(i2c).unwrap();
+    let mut joystick = Joystick::new(i2c).await.unwrap();
 
-    joystick.update().unwrap();
+    joystick.update().await.unwrap();
 
     assert_eq!(joystick.x(), 0); // Should be 0 due to deadzone
     assert_eq!(joystick.y(), 0); // 8 is also within deadzone 10
@@ -59,8 +67,13 @@ fn test_joystick_deadzone() {
     joystick.release().done();
 }
 
-#[test]
-fn test_joystick_joint_deadzone() {
+modulino_test!(test_joystick_deadzone, joystick_deadzone);
+
+#[maybe_async_cfg::maybe(
+    sync(feature = "blocking", keep_self),
+    async(not(feature = "blocking"), keep_self)
+)]
+async fn joystick_joint_deadzone() {
     let addr = 0x2C;
 
     let expectations = [
@@ -72,12 +85,14 @@ fn test_joystick_joint_deadzone() {
     ];
 
     let i2c = I2cMock::new(&expectations);
-    let mut joystick = Joystick::new(i2c).unwrap();
+    let mut joystick = Joystick::new(i2c).await.unwrap();
 
-    joystick.update().unwrap();
+    joystick.update().await.unwrap();
 
     assert_eq!(joystick.x(), -7); // Should NOT be snapped to 0
     assert_eq!(joystick.y(), -32);
 
     joystick.release().done();
 }
+
+modulino_test!(test_joystick_joint_deadzone, joystick_joint_deadzone);

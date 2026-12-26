@@ -1,10 +1,13 @@
-#![cfg(feature = "blocking")]
+mod support;
 
 use embedded_hal_mock::eh1::i2c::{Mock as I2cMock, Transaction as I2cTransaction};
 use modulino::Knob;
 
-#[test]
-fn test_knob_bug_on_set_normal() {
+#[maybe_async_cfg::maybe(
+    sync(feature = "blocking", keep_self),
+    async(not(feature = "blocking"), keep_self)
+)]
+async fn knob_bug_on_set_normal() {
     let addr = 0x3A;
     let expectations = [
         // 1. Initial read inside new_with_address()
@@ -20,14 +23,19 @@ fn test_knob_bug_on_set_normal() {
         I2cTransaction::read(addr, vec![0x76, 42, 0, 0]),
     ];
 
-    let knob = Knob::new(I2cMock::new(&expectations)).unwrap();
+    let knob = Knob::new(I2cMock::new(&expectations)).await.unwrap();
     assert_eq!(knob.value(), 42);
     assert!(!knob.pressed());
     knob.release().done();
 }
 
-#[test]
-fn test_knob_bug_on_set_buggy() {
+modulino_test!(test_knob_bug_on_set_normal, knob_bug_on_set_normal);
+
+#[maybe_async_cfg::maybe(
+    sync(feature = "blocking", keep_self),
+    async(not(feature = "blocking"), keep_self)
+)]
+async fn knob_bug_on_set_buggy() {
     let addr = 0x3A;
     let expectations = [
         // 1. Initial read inside new_with_address()
@@ -56,17 +64,22 @@ fn test_knob_bug_on_set_buggy() {
         ),
     ];
 
-    let mut knob = Knob::new(I2cMock::new(&expectations)).unwrap();
+    let mut knob = Knob::new(I2cMock::new(&expectations)).await.unwrap();
     assert_eq!(knob.value(), 42);
 
     // Set value and verify negation on buggy firmware
-    knob.set_value(50).unwrap();
+    knob.set_value(50).await.unwrap();
 
     knob.release().done();
 }
 
-#[test]
-fn test_knob_debounced_direction() {
+modulino_test!(test_knob_bug_on_set_buggy, knob_bug_on_set_buggy);
+
+#[maybe_async_cfg::maybe(
+    sync(feature = "blocking", keep_self),
+    async(not(feature = "blocking"), keep_self)
+)]
+async fn knob_debounced_direction() {
     let addr = 0x3A;
     let expectations = [
         // 1. new() sequence (same as normal)
@@ -82,15 +95,17 @@ fn test_knob_debounced_direction() {
         I2cTransaction::read(addr, vec![0x76, 45, 0, 0]),
     ];
 
-    let mut knob = Knob::new(I2cMock::new(&expectations)).unwrap();
+    let mut knob = Knob::new(I2cMock::new(&expectations)).await.unwrap();
 
     // 10ms is too quick: should return 0
-    assert_eq!(knob.direction(10).unwrap(), 0);
+    assert_eq!(knob.direction(10).await.unwrap(), 0);
     assert_eq!(knob.value(), 42);
 
     // 35ms is enough time: should perform update, see value 45, return 1 (clockwise)
-    assert_eq!(knob.direction(35).unwrap(), 1);
+    assert_eq!(knob.direction(35).await.unwrap(), 1);
     assert_eq!(knob.value(), 45);
 
     knob.release().done();
 }
+
+modulino_test!(test_knob_debounced_direction, knob_debounced_direction);

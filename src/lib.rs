@@ -47,7 +47,6 @@
 #![warn(missing_docs)]
 #![deny(unsafe_code)]
 
-#[cfg(feature = "blocking")]
 mod buttons;
 mod buzzer;
 mod color;
@@ -57,9 +56,7 @@ mod error;
 #[cfg(feature = "blocking")]
 mod hub;
 mod i2c_device;
-#[cfg(feature = "blocking")]
 mod joystick;
-#[cfg(feature = "blocking")]
 mod knob;
 mod latch_relay;
 #[cfg(feature = "blocking")]
@@ -78,7 +75,6 @@ mod pressure;
 mod thermo;
 mod vibro;
 
-#[cfg(feature = "blocking")]
 pub use buttons::{ButtonLed, ButtonState, Buttons};
 pub use buzzer::{Buzzer, Note};
 pub use color::Color;
@@ -88,9 +84,7 @@ pub use error::{Error, Result};
 #[cfg(feature = "blocking")]
 pub use hub::{Hub, HubPort};
 pub use i2c_device::I2cDevice;
-#[cfg(feature = "blocking")]
 pub use joystick::Joystick;
-#[cfg(feature = "blocking")]
 pub use knob::Knob;
 pub use latch_relay::LatchRelay;
 #[cfg(feature = "blocking")]
