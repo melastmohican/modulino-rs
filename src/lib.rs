@@ -64,7 +64,6 @@ mod led_matrix;
 mod light;
 #[cfg(feature = "blocking")]
 mod motors;
-#[cfg(feature = "blocking")]
 mod movement;
 mod opto_relay;
 mod pixels;
@@ -89,7 +88,6 @@ pub use led_matrix::{DisplayMode, LedMatrix};
 pub use light::{Gain, Light, LightMeasurement, MeasurementRate, Resolution};
 #[cfg(feature = "blocking")]
 pub use motors::{DecayMode, Motors};
-#[cfg(feature = "blocking")]
 pub use movement::{Movement, MovementValues};
 pub use opto_relay::OptoRelay;
 pub use pixels::Pixels;

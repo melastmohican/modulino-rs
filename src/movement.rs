@@ -8,7 +8,10 @@
 
 use crate::i2c_device::probe;
 use crate::{Error, I2cDevice, Result, addresses};
+#[cfg(feature = "blocking")]
 use embedded_hal::i2c::I2c;
+#[cfg(not(feature = "blocking"))]
+use embedded_hal_async::i2c::I2c;
 
 // LSM6DSOX register addresses
 /// Attempts to write a configuration register before giving up.
@@ -101,22 +104,42 @@ impl<I2C, E> Movement<I2C>
 where
     I2C: I2c<Error = E>,
 {
+    /// Get the I2C address.
+    pub fn address(&self) -> u8 {
+        self.device.address
+    }
+
+    /// Release the I2C bus.
+    pub fn release(self) -> I2C {
+        self.device.release()
+    }
+}
+
+#[maybe_async_cfg::maybe(
+    sync(feature = "blocking", keep_self),
+    async(not(feature = "blocking"), keep_self)
+)]
+impl<I2C, E> Movement<I2C>
+where
+    I2C: I2c<Error = E>,
+{
     /// Create a new Movement instance with the default address (0x6A).
-    pub fn new(i2c: I2C) -> Result<Self, E> {
-        Self::new_with_address(i2c, addresses::MOVEMENT[0])
+    pub async fn new(i2c: I2C) -> Result<Self, E> {
+        Self::new_with_address(i2c, addresses::MOVEMENT[0]).await
     }
 
     /// Discover if a Movement module is connected.
     ///
     /// Probes the default/match addresses and returns the first one that ACKs.
-    pub fn discover(i2c: &mut I2C) -> Result<u8, E> {
+    pub async fn discover(i2c: &mut I2C) -> Result<u8, E> {
         let addresses = addresses::MOVEMENT;
         for &addr in &addresses {
-            if probe(i2c, addr).is_ok() {
+            if probe(i2c, addr).await.is_ok() {
                 return Ok(addr);
             }
         }
         probe(i2c, addresses[0])
+            .await
             .map(|_| addresses[0])
             .map_err(Error::I2c)
     }
@@ -124,26 +147,21 @@ where
     /// Create a new Movement instance with a custom address.
     ///
     /// Valid addresses are 0x6A or 0x6B depending on the SA0 pin configuration.
-    pub fn new_with_address(i2c: I2C, address: u8) -> Result<Self, E> {
+    pub async fn new_with_address(i2c: I2C, address: u8) -> Result<Self, E> {
         let mut movement = Self {
             device: I2cDevice::new(i2c, address),
         };
 
         // Verify device identity
-        let who_am_i = movement.device.read_reg(LSM6DSOX_WHO_AM_I)?;
+        let who_am_i = movement.device.read_reg(LSM6DSOX_WHO_AM_I).await?;
         if !LSM6DSOX_WHO_AM_I_VALUES.contains(&who_am_i) {
             return Err(Error::DeviceNotFound);
         }
 
         // Initialize with default settings
-        movement.init()?;
+        movement.init().await?;
 
         Ok(movement)
-    }
-
-    /// Get the I2C address.
-    pub fn address(&self) -> u8 {
-        self.device.address
     }
 
     /// Initialize the sensor with the same settings as the Arduino library.
@@ -154,21 +172,23 @@ where
     /// Unlike the Arduino library, every register is read back after it is written and the
     /// write is repeated if the value did not stick. On `rp235x-hal` the first write after the
     /// `WHO_AM_I` read is silently dropped, which left the gyroscope switched off (all zeros).
-    fn init(&mut self) -> Result<(), E> {
-        self.write_verified(LSM6DSOX_CTRL2_G, GYRO_CONFIG)?;
-        self.write_verified(LSM6DSOX_CTRL1_XL, ACCEL_CONFIG)?;
-        self.write_verified(LSM6DSOX_CTRL7_G, CTRL7_G_CONFIG)?;
-        self.write_verified(LSM6DSOX_CTRL8_XL, CTRL8_XL_CONFIG)?;
+    async fn init(&mut self) -> Result<(), E> {
+        self.write_verified(LSM6DSOX_CTRL2_G, GYRO_CONFIG).await?;
+        self.write_verified(LSM6DSOX_CTRL1_XL, ACCEL_CONFIG).await?;
+        self.write_verified(LSM6DSOX_CTRL7_G, CTRL7_G_CONFIG)
+            .await?;
+        self.write_verified(LSM6DSOX_CTRL8_XL, CTRL8_XL_CONFIG)
+            .await?;
         Ok(())
     }
 
     /// Write a configuration register and read it back, up to `WRITE_ATTEMPTS` times.
     ///
     /// Returns [`Error::DataError`] if the register never reads back the written value.
-    fn write_verified(&mut self, reg: u8, value: u8) -> Result<(), E> {
+    async fn write_verified(&mut self, reg: u8, value: u8) -> Result<(), E> {
         for _ in 0..WRITE_ATTEMPTS {
-            self.device.write_reg(reg, value)?;
-            if self.device.read_reg(reg)? == value {
+            self.device.write_reg(reg, value).await?;
+            if self.device.read_reg(reg).await? == value {
                 return Ok(());
             }
         }
@@ -178,9 +198,9 @@ where
     /// Read acceleration values.
     ///
     /// Returns acceleration in g (gravitational units), full scale +-4 g.
-    pub fn acceleration(&mut self) -> Result<MovementValues, E> {
+    pub async fn acceleration(&mut self) -> Result<MovementValues, E> {
         let mut buf = [0u8; 6];
-        self.device.read_regs(LSM6DSOX_OUTX_L_A, &mut buf)?;
+        self.device.read_regs(LSM6DSOX_OUTX_L_A, &mut buf).await?;
 
         let x_raw = i16::from_le_bytes([buf[0], buf[1]]);
         let y_raw = i16::from_le_bytes([buf[2], buf[3]]);
@@ -197,16 +217,16 @@ where
     /// Get the magnitude of acceleration.
     ///
     /// When at rest on Earth, this should be approximately 1.0g due to gravity.
-    pub fn acceleration_magnitude(&mut self) -> Result<f32, E> {
-        Ok(self.acceleration()?.magnitude())
+    pub async fn acceleration_magnitude(&mut self) -> Result<f32, E> {
+        Ok(self.acceleration().await?.magnitude())
     }
 
     /// Read angular velocity (gyroscope) values.
     ///
     /// Returns angular velocity in degrees per second (dps), full scale +-2000 dps.
-    pub fn angular_velocity(&mut self) -> Result<MovementValues, E> {
+    pub async fn angular_velocity(&mut self) -> Result<MovementValues, E> {
         let mut buf = [0u8; 6];
-        self.device.read_regs(LSM6DSOX_OUTX_L_G, &mut buf)?;
+        self.device.read_regs(LSM6DSOX_OUTX_L_G, &mut buf).await?;
 
         let x_raw = i16::from_le_bytes([buf[0], buf[1]]);
         let y_raw = i16::from_le_bytes([buf[2], buf[3]]);
@@ -221,8 +241,8 @@ where
     }
 
     /// Alias for `angular_velocity()`.
-    pub fn gyro(&mut self) -> Result<MovementValues, E> {
-        self.angular_velocity()
+    pub async fn gyro(&mut self) -> Result<MovementValues, E> {
+        self.angular_velocity().await
     }
 
     /// Check if new acceleration and gyroscope data are both available.
@@ -230,14 +250,9 @@ where
     /// Matches `available()` in the Arduino_Modulino library, which requires
     /// `accelerationAvailable() && gyroscopeAvailable()`. If only one of the two has a fresh
     /// sample, this returns `false`.
-    pub fn data_ready(&mut self) -> Result<bool, E> {
-        let status = self.device.read_reg(LSM6DSOX_STATUS_REG)?;
+    pub async fn data_ready(&mut self) -> Result<bool, E> {
+        let status = self.device.read_reg(LSM6DSOX_STATUS_REG).await?;
         // XLDA (bit 0) and GDA (bit 1) must both be set
         Ok((status & 0x03) == 0x03)
-    }
-
-    /// Release the I2C bus.
-    pub fn release(self) -> I2C {
-        self.device.release()
     }
 }
