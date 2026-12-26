@@ -1,9 +1,9 @@
-#![cfg(feature = "blocking")]
+mod support;
 
 use embedded_hal_mock::eh1::i2c::{Mock as I2cMock, Transaction as I2cTransaction};
 use modulino::Pressure;
 
-/// Adds up the requested delays.
+/// Adds up the requested delays. Implements both the blocking and the async trait.
 #[derive(Default)]
 struct RecordingDelay {
     total_ns: u64,
@@ -15,8 +15,17 @@ impl embedded_hal::delay::DelayNs for RecordingDelay {
     }
 }
 
-#[test]
-fn test_pressure_init_and_read() {
+impl embedded_hal_async::delay::DelayNs for RecordingDelay {
+    async fn delay_ns(&mut self, ns: u32) {
+        self.total_ns += u64::from(ns);
+    }
+}
+
+#[maybe_async_cfg::maybe(
+    sync(feature = "blocking", keep_self),
+    async(not(feature = "blocking"), keep_self)
+)]
+async fn pressure_init_and_read() {
     let addr = 0x5C;
     let expectations = [
         // init() -> WHO_AM_I (0x0F)
@@ -32,20 +41,27 @@ fn test_pressure_init_and_read() {
 
     let mut sensor = Pressure::new(I2cMock::new(&expectations));
     let mut delay = RecordingDelay::default();
-    sensor.init(&mut delay).unwrap();
+    sensor.init(&mut delay).await.unwrap();
     assert_eq!(delay.total_ns, 300_000);
 
     // 65536 / 40960.0 = 1.6 kPa (dummy value)
-    assert_eq!(sensor.pressure().unwrap(), 65536.0 / 40960.0);
+    let kpa = sensor.pressure().await.unwrap();
+    assert_eq!(kpa, 65536.0 / 40960.0);
 
     // 1000 / 100.0 = 10.0 °C
-    assert_eq!(sensor.temperature().unwrap(), 10.0);
+    let celsius = sensor.temperature().await.unwrap();
+    assert_eq!(celsius, 10.0);
 
     sensor.release().done();
 }
 
-#[test]
-fn test_pressure_hpa_is_ten_times_kpa() {
+modulino_test!(test_pressure_init_and_read, pressure_init_and_read);
+
+#[maybe_async_cfg::maybe(
+    sync(feature = "blocking", keep_self),
+    async(not(feature = "blocking"), keep_self)
+)]
+async fn pressure_hpa_is_ten_times_kpa() {
     let addr = 0x5C;
     let expectations = [I2cTransaction::write_read(
         addr,
@@ -56,14 +72,22 @@ fn test_pressure_hpa_is_ten_times_kpa() {
     let mut sensor = Pressure::new(I2cMock::new(&expectations));
 
     // 65536 / 40960.0 * 10.0 = 16.0 hPa
-    let hpa = sensor.pressure_hpa().unwrap();
+    let hpa = sensor.pressure_hpa().await.unwrap();
     assert!((hpa - 16.0).abs() < 1e-4, "got {hpa}");
 
     sensor.release().done();
 }
 
-#[test]
-fn test_pressure_realistic_sea_level() {
+modulino_test!(
+    test_pressure_hpa_is_ten_times_kpa,
+    pressure_hpa_is_ten_times_kpa
+);
+
+#[maybe_async_cfg::maybe(
+    sync(feature = "blocking", keep_self),
+    async(not(feature = "blocking"), keep_self)
+)]
+async fn pressure_realistic_sea_level() {
     let addr = 0x5C;
     let expectations = [
         // raw = 0x3F5000 = 4_149_248 -> 101.3 kPa
@@ -73,10 +97,15 @@ fn test_pressure_realistic_sea_level() {
 
     let mut sensor = Pressure::new(I2cMock::new(&expectations));
 
-    let kpa = sensor.pressure().unwrap();
+    let kpa = sensor.pressure().await.unwrap();
     assert!((kpa - 101.3).abs() < 1e-3, "got {kpa}");
-    let hpa = sensor.pressure_hpa().unwrap();
+    let hpa = sensor.pressure_hpa().await.unwrap();
     assert!((hpa - 1013.0).abs() < 1e-2, "got {hpa}");
 
     sensor.release().done();
 }
+
+modulino_test!(
+    test_pressure_realistic_sea_level,
+    pressure_realistic_sea_level
+);

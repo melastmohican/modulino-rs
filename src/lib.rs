@@ -68,7 +68,6 @@ mod motors;
 mod movement;
 mod opto_relay;
 mod pixels;
-#[cfg(feature = "blocking")]
 mod pressure;
 mod thermo;
 mod vibro;
@@ -94,7 +93,6 @@ pub use motors::{DecayMode, Motors};
 pub use movement::{Movement, MovementValues};
 pub use opto_relay::OptoRelay;
 pub use pixels::Pixels;
-#[cfg(feature = "blocking")]
 pub use pressure::Pressure;
 pub use thermo::{Hs3003Error, Thermo, ThermoMeasurement, ThermoVariant};
 pub use vibro::{PowerLevel, Vibro};
