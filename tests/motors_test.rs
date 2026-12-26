@@ -1,10 +1,13 @@
-#![cfg(feature = "blocking")]
+mod support;
 
 use embedded_hal_mock::eh1::i2c::{Mock as I2cMock, Transaction as I2cTransaction};
 use modulino::{DecayMode, Motors};
 
-#[test]
-fn test_motors_initialization_and_telemetry() {
+#[maybe_async_cfg::maybe(
+    sync(feature = "blocking", keep_self),
+    async(not(feature = "blocking"), keep_self)
+)]
+async fn motors_initialization_and_telemetry() {
     let addr = 0x24;
 
     let expectations = [
@@ -14,7 +17,7 @@ fn test_motors_initialization_and_telemetry() {
     ];
 
     let i2c = I2cMock::new(&expectations);
-    let motors = Motors::new_with_address(i2c, addr).unwrap();
+    let motors = Motors::new_with_address(i2c, addr).await.unwrap();
 
     assert_eq!(motors.sensed_raw_a(), 1000);
     assert_eq!(motors.sensed_raw_b(), 2000);
@@ -33,8 +36,16 @@ fn test_motors_initialization_and_telemetry() {
     motors.release().done();
 }
 
-#[test]
-fn test_motors_commands() {
+modulino_test!(
+    test_motors_initialization_and_telemetry,
+    motors_initialization_and_telemetry
+);
+
+#[maybe_async_cfg::maybe(
+    sync(feature = "blocking", keep_self),
+    async(not(feature = "blocking"), keep_self)
+)]
+async fn motors_commands() {
     let addr = 0x24;
 
     let expectations = [
@@ -54,12 +65,14 @@ fn test_motors_commands() {
     ];
 
     let i2c = I2cMock::new(&expectations);
-    let mut motors = Motors::new_with_address(i2c, addr).unwrap();
+    let mut motors = Motors::new_with_address(i2c, addr).await.unwrap();
 
-    motors.set_stepper_mode_enabled(true).unwrap();
-    motors.set_dc_speed_raw(1000, -1000).unwrap();
-    motors.move_stepper(20000, 50, 10).unwrap();
-    motors.set_decay(DecayMode::Fast).unwrap();
+    motors.set_stepper_mode_enabled(true).await.unwrap();
+    motors.set_dc_speed_raw(1000, -1000).await.unwrap();
+    motors.move_stepper(20000, 50, 10).await.unwrap();
+    motors.set_decay(DecayMode::Fast).await.unwrap();
 
     motors.release().done();
 }
+
+modulino_test!(test_motors_commands, motors_commands);

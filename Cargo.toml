@@ -42,7 +42,7 @@ optional = true
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
-# Not yet converted to async; removed with the gate in `src/lib.rs` (backlog: async-simple-drivers).
+# This example uses the blocking API (no `.await`), so it only builds with the `blocking` feature.
 [[example]]
 name = "multiplexer"
 required-features = ["blocking"]
