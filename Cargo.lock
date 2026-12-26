@@ -121,12 +121,25 @@ dependencies = [
 ]
 
 [[package]]
-name = "hs3003"
-version = "0.1.1"
+name = "gxht30c"
+version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2d710883bcfc1695366e172f7bc67f86b2ec5ca3ef7a9ede9699167675380af8"
+checksum = "4c05400d035586fc4206de3b3fd0c5c2ed788689649ecbce99c09614ad320d21"
 dependencies = [
  "embedded-hal 1.0.0",
+ "embedded-hal-async",
+ "maybe-async-cfg",
+]
+
+[[package]]
+name = "hs3003"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "01f1d2e64a2e41de2f7d43f4f4913f11a757f357735d95d6009331d7fbae9be0"
+dependencies = [
+ "embedded-hal 1.0.0",
+ "embedded-hal-async",
+ "maybe-async-cfg",
 ]
 
 [[package]]
@@ -186,6 +199,7 @@ dependencies = [
  "embedded-hal 1.0.0",
  "embedded-hal-async",
  "embedded-hal-mock",
+ "gxht30c",
  "hs3003",
  "libm",
  "maybe-async-cfg",
