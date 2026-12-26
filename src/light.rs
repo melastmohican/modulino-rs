@@ -12,7 +12,11 @@
 use crate::i2c_device::probe;
 use crate::{Error, Result, addresses};
 #[cfg(feature = "blocking")]
+use embedded_hal::delay::DelayNs;
+#[cfg(feature = "blocking")]
 use embedded_hal::i2c::I2c;
+#[cfg(not(feature = "blocking"))]
+use embedded_hal_async::delay::DelayNs;
 #[cfg(not(feature = "blocking"))]
 use embedded_hal_async::i2c::I2c;
 
@@ -243,9 +247,9 @@ pub enum MeasurementRate {
     Rate2000ms = 0x07,
 }
 
-/// How often the first write after a read is repeated (see `Light::init`; same value and reason
-/// as in `distance.rs`).
-const WRITES_AFTER_READ: usize = 3;
+/// Pause before a write that follows a read, in microseconds (see `Light::init`; same value and
+/// reason as in `distance.rs`).
+const WRITE_AFTER_READ_GAP_US: u32 = 300;
 
 /// Status polls before a measurement gives up. One poll takes about 0.4 ms at 100 kHz, so this
 /// covers the longest conversion (20 bit, 400 ms) with a margin at 100 kHz and 400 kHz.
@@ -324,7 +328,9 @@ where
     }
 
     /// Initialize the sensor.
-    pub async fn init(&mut self) -> Result<(), E> {
+    ///
+    /// The gain write follows a read, so it waits 300 us first; `delay` provides that pause.
+    pub async fn init<D: DelayNs>(&mut self, delay: &mut D) -> Result<(), E> {
         // Verify Part ID
         let mut part_id = [0u8; 1];
         self.i2c
@@ -343,12 +349,12 @@ where
             .map_err(Error::I2c)?;
 
         // Default config: 18x gain, 16-bit res, 25ms rate (Standard Arduino Modulino).
-        // The gain write directly follows the status read. On the rp235x-hal at 100 kHz such a
-        // write is lost without an error (bench 24 Dec 2026: gain and rate read back as the chip
-        // defaults `0x01` and `0x22`), so it is repeated. The writes after it follow writes.
-        for _ in 0..WRITES_AFTER_READ {
-            self.set_gain(Gain::Gain18x).await?;
-        }
+        // The gain write directly follows the status read. On the rp235x-hal at 100 kHz a write
+        // that starts less than about 100 us after a read is lost without an error (bench 24 Dec
+        // 2026: gain and rate read back as the chip defaults `0x01` and `0x22`), so wait first.
+        // The writes after it follow writes.
+        delay.delay_us(WRITE_AFTER_READ_GAP_US).await;
+        self.set_gain(Gain::Gain18x).await?;
         self.set_config(Resolution::Res16Bit, MeasurementRate::Rate25ms)
             .await?;
 

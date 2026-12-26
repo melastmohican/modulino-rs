@@ -256,7 +256,7 @@ println!("Temperature: {:.1}°C", temp);
 use modulino::Light;
 
 let mut light = Light::new(i2c);
-light.init()?;
+light.init(&mut delay)?;
 
 // Read all color channels and calculations
 let measurement = light.read()?;

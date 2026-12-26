@@ -15,7 +15,12 @@
 
 use crate::i2c_device::probe;
 use crate::{Error, Result, addresses};
+use embedded_hal::delay::DelayNs;
 use embedded_hal::i2c::I2c;
+
+/// Pause before a write that follows a read, in microseconds (same value and reason as in
+/// `distance.rs`).
+const WRITE_AFTER_READ_GAP_US: u32 = 300;
 
 /// Driver for the Modulino Pressure module (LPS22HB sensor).
 pub struct Pressure<I2C> {
@@ -63,7 +68,10 @@ where
     }
 
     /// Initialize the sensor.
-    pub fn init(&mut self) -> Result<(), E> {
+    ///
+    /// The `CTRL_REG1` write follows a read, so it waits 300 us first; `delay` provides that
+    /// pause.
+    pub fn init<D: DelayNs>(&mut self, delay: &mut D) -> Result<(), E> {
         let mut id = [0u8; 1];
         self.i2c
             .write_read(self.address, &[Self::REG_WHO_AM_I], &mut id)
@@ -73,14 +81,13 @@ where
         }
 
         // Set ODR to 10Hz, enable block data update. This write follows a `write_read`; on the
-        // rp235x-hal at 100 kHz that pattern lost the first write for the Distance and Light
-        // modules (bench, Dec 2026), so the idempotent write is repeated. EXPERIMENTAL: no
+        // rp235x-hal at 100 kHz a write that starts less than about 100 us after a read was lost
+        // for the Distance and Light modules (bench, Dec 2026), so wait first. EXPERIMENTAL: no
         // Modulino Pressure board exists, so this has never run on hardware.
-        for _ in 0..3 {
-            self.i2c
-                .write(self.address, &[Self::REG_CTRL_REG1, 0x22])
-                .map_err(Error::I2c)?;
-        }
+        delay.delay_us(WRITE_AFTER_READ_GAP_US);
+        self.i2c
+            .write(self.address, &[Self::REG_CTRL_REG1, 0x22])
+            .map_err(Error::I2c)?;
 
         Ok(())
     }

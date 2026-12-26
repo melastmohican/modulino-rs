@@ -3,6 +3,24 @@ mod support;
 use embedded_hal_mock::eh1::i2c::{Mock as I2cMock, Transaction as I2cTransaction};
 use modulino::{Error, Light};
 
+/// Adds up the requested delays. Implements both the blocking and the async trait.
+#[derive(Default)]
+struct RecordingDelay {
+    total_ns: u64,
+}
+
+impl embedded_hal::delay::DelayNs for RecordingDelay {
+    fn delay_ns(&mut self, ns: u32) {
+        self.total_ns += u64::from(ns);
+    }
+}
+
+impl embedded_hal_async::delay::DelayNs for RecordingDelay {
+    async fn delay_ns(&mut self, ns: u32) {
+        self.total_ns += u64::from(ns);
+    }
+}
+
 #[maybe_async_cfg::maybe(
     sync(feature = "blocking", keep_self),
     async(not(feature = "blocking"), keep_self)
@@ -14,10 +32,8 @@ async fn light_init_and_read() {
         I2cTransaction::write_read(addr, vec![0x06], vec![0xC2]), // 0xC0 expected in high nibble
         // 2. init() -> Clear status (0x07)
         I2cTransaction::write_read(addr, vec![0x07], vec![0x00]),
-        // 3. init() -> Set gain (0x05) to Gain18x (0x04), three times: the first write after a
-        // read is lost on the rp235x-hal (bench 24 Dec 2026)
-        I2cTransaction::write(addr, vec![0x05, 0x04]),
-        I2cTransaction::write(addr, vec![0x05, 0x04]),
+        // 3. init() -> Set gain (0x05) to Gain18x (0x04), once, after a 300 us pause: the first
+        // write after a read is lost on the rp235x-hal (bench 24 Dec 2026)
         I2cTransaction::write(addr, vec![0x05, 0x04]),
         // 4. init() -> Set config (0x04) to Res16Bit (0x04) and Rate25ms (0x00) -> 0x40
         I2cTransaction::write(addr, vec![0x04, 0x40]),
@@ -36,7 +52,10 @@ async fn light_init_and_read() {
     ];
 
     let mut light = Light::new(I2cMock::new(&expectations));
-    light.init().await.unwrap();
+    let mut delay = RecordingDelay::default();
+    light.init(&mut delay).await.unwrap();
+    // One pause of 300 us, before the gain write that follows the status read.
+    assert_eq!(delay.total_ns, 300_000);
 
     let data = light.read().await.unwrap();
 

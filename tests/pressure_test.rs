@@ -3,16 +3,26 @@
 use embedded_hal_mock::eh1::i2c::{Mock as I2cMock, Transaction as I2cTransaction};
 use modulino::Pressure;
 
+/// Adds up the requested delays.
+#[derive(Default)]
+struct RecordingDelay {
+    total_ns: u64,
+}
+
+impl embedded_hal::delay::DelayNs for RecordingDelay {
+    fn delay_ns(&mut self, ns: u32) {
+        self.total_ns += u64::from(ns);
+    }
+}
+
 #[test]
 fn test_pressure_init_and_read() {
     let addr = 0x5C;
     let expectations = [
         // init() -> WHO_AM_I (0x0F)
         I2cTransaction::write_read(addr, vec![0x0F], vec![0xB1]),
-        // init() -> CTRL_REG1 (0x10) = 0x22 (10Hz, BDU), three times: the write follows a
-        // write_read, which lost the first write on the rp235x-hal for Distance and Light
-        I2cTransaction::write(addr, vec![0x10, 0x22]),
-        I2cTransaction::write(addr, vec![0x10, 0x22]),
+        // init() -> CTRL_REG1 (0x10) = 0x22 (10Hz, BDU), once, after a 300 us pause: the write
+        // follows a write_read, which lost the write on the rp235x-hal for Distance and Light
         I2cTransaction::write(addr, vec![0x10, 0x22]),
         // pressure() -> OUT_P_XL (0x28)
         I2cTransaction::write_read(addr, vec![0x28], vec![0x00, 0x00, 0x01]), // raw = 0x010000 = 65536
@@ -21,7 +31,9 @@ fn test_pressure_init_and_read() {
     ];
 
     let mut sensor = Pressure::new(I2cMock::new(&expectations));
-    sensor.init().unwrap();
+    let mut delay = RecordingDelay::default();
+    sensor.init(&mut delay).unwrap();
+    assert_eq!(delay.total_ns, 300_000);
 
     // 65536 / 40960.0 = 1.6 kPa (dummy value)
     assert_eq!(sensor.pressure().unwrap(), 65536.0 / 40960.0);
