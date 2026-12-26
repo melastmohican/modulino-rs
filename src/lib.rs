@@ -49,7 +49,6 @@
 
 #[cfg(feature = "blocking")]
 mod buttons;
-#[cfg(feature = "blocking")]
 mod buzzer;
 mod color;
 #[cfg(feature = "blocking")]
@@ -62,7 +61,6 @@ mod i2c_device;
 mod joystick;
 #[cfg(feature = "blocking")]
 mod knob;
-#[cfg(feature = "blocking")]
 mod latch_relay;
 #[cfg(feature = "blocking")]
 mod led_matrix;
@@ -72,9 +70,7 @@ mod light;
 mod motors;
 #[cfg(feature = "blocking")]
 mod movement;
-#[cfg(feature = "blocking")]
 mod opto_relay;
-#[cfg(feature = "blocking")]
 mod pixels;
 #[cfg(feature = "blocking")]
 mod pressure;
@@ -84,7 +80,6 @@ mod vibro;
 
 #[cfg(feature = "blocking")]
 pub use buttons::{ButtonLed, ButtonState, Buttons};
-#[cfg(feature = "blocking")]
 pub use buzzer::{Buzzer, Note};
 pub use color::Color;
 #[cfg(feature = "blocking")]
@@ -97,7 +92,6 @@ pub use i2c_device::I2cDevice;
 pub use joystick::Joystick;
 #[cfg(feature = "blocking")]
 pub use knob::Knob;
-#[cfg(feature = "blocking")]
 pub use latch_relay::LatchRelay;
 #[cfg(feature = "blocking")]
 pub use led_matrix::{DisplayMode, LedMatrix};
@@ -107,9 +101,7 @@ pub use light::{Gain, Light, LightMeasurement, MeasurementRate, Resolution};
 pub use motors::{DecayMode, Motors};
 #[cfg(feature = "blocking")]
 pub use movement::{Movement, MovementValues};
-#[cfg(feature = "blocking")]
 pub use opto_relay::OptoRelay;
-#[cfg(feature = "blocking")]
 pub use pixels::Pixels;
 #[cfg(feature = "blocking")]
 pub use pressure::Pressure;

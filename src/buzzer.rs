@@ -5,7 +5,10 @@
 
 use crate::i2c_device::probe;
 use crate::{Error, I2cDevice, Result, addresses};
+#[cfg(feature = "blocking")]
 use embedded_hal::i2c::I2c;
+#[cfg(not(feature = "blocking"))]
+use embedded_hal_async::i2c::I2c;
 
 /// Musical note frequencies in Hz.
 ///
@@ -132,41 +135,56 @@ where
     /// Minimum supported frequency in Hz.
     pub const MIN_FREQUENCY: u16 = 180;
 
+    /// Get the I2C address.
+    pub fn address(&self) -> u8 {
+        self.device.address
+    }
+
+    /// Release the I2C bus.
+    pub fn release(self) -> I2C {
+        self.device.release()
+    }
+}
+
+#[maybe_async_cfg::maybe(
+    sync(feature = "blocking", keep_self),
+    async(not(feature = "blocking"), keep_self)
+)]
+impl<I2C, E> Buzzer<I2C>
+where
+    I2C: I2c<Error = E>,
+{
     /// Create a new Buzzer instance with the default address.
-    pub fn new(i2c: I2C) -> Result<Self, E> {
-        Self::new_with_address(i2c, addresses::BUZZER)
+    pub async fn new(i2c: I2C) -> Result<Self, E> {
+        Self::new_with_address(i2c, addresses::BUZZER).await
     }
 
     /// Discover if a Buzzer module is connected.
     ///
     /// Probes the default/match addresses and returns the first one that ACKs.
-    pub fn discover(i2c: &mut I2C) -> Result<u8, E> {
+    pub async fn discover(i2c: &mut I2C) -> Result<u8, E> {
         let addresses = [addresses::BUZZER];
         for &addr in &addresses {
-            if probe(i2c, addr).is_ok() {
+            if probe(i2c, addr).await.is_ok() {
                 return Ok(addr);
             }
         }
         probe(i2c, addresses[0])
+            .await
             .map(|_| addresses[0])
             .map_err(Error::I2c)
     }
 
     /// Create a new Buzzer instance with a custom address.
-    pub fn new_with_address(i2c: I2C, address: u8) -> Result<Self, E> {
+    pub async fn new_with_address(i2c: I2C, address: u8) -> Result<Self, E> {
         let mut buzzer = Self {
             device: I2cDevice::new(i2c, address),
         };
 
         // Initialize with no tone
-        buzzer.no_tone()?;
+        buzzer.no_tone().await?;
 
         Ok(buzzer)
-    }
-
-    /// Get the I2C address.
-    pub fn address(&self) -> u8 {
-        self.device.address
     }
 
     /// Play a tone at the specified frequency.
@@ -179,7 +197,7 @@ where
     /// # Note
     ///
     /// Frequencies below 180 Hz (except 0) are not supported by the hardware.
-    pub fn tone(&mut self, frequency: u16, duration_ms: u16) -> Result<(), E> {
+    pub async fn tone(&mut self, frequency: u16, duration_ms: u16) -> Result<(), E> {
         let freq_bytes = (frequency as u32).to_le_bytes();
         let duration_bytes = (duration_ms as u32).to_le_bytes();
 
@@ -194,13 +212,13 @@ where
             duration_bytes[3],
         ];
 
-        self.device.write(&data)?;
+        self.device.write(&data).await?;
         Ok(())
     }
 
     /// Play a tone indefinitely until stopped.
-    pub fn tone_continuous(&mut self, frequency: u16) -> Result<(), E> {
-        self.tone(frequency, 0xFFFF)
+    pub async fn tone_continuous(&mut self, frequency: u16) -> Result<(), E> {
+        self.tone(frequency, 0xFFFF).await
     }
 
     /// Play a musical note.
@@ -209,24 +227,19 @@ where
     ///
     /// * `note` - The note to play
     /// * `duration_ms` - The duration in milliseconds
-    pub fn play_note(&mut self, note: Note, duration_ms: u16) -> Result<(), E> {
-        self.tone(note.frequency(), duration_ms)
+    pub async fn play_note(&mut self, note: Note, duration_ms: u16) -> Result<(), E> {
+        self.tone(note.frequency(), duration_ms).await
     }
 
     /// Stop playing any tone.
-    pub fn no_tone(&mut self) -> Result<(), E> {
+    pub async fn no_tone(&mut self) -> Result<(), E> {
         let data = [0u8; 8];
-        self.device.write(&data)?;
+        self.device.write(&data).await?;
         Ok(())
     }
 
     /// Alias for `no_tone()`.
-    pub fn stop(&mut self) -> Result<(), E> {
-        self.no_tone()
-    }
-
-    /// Release the I2C bus.
-    pub fn release(self) -> I2C {
-        self.device.release()
+    pub async fn stop(&mut self) -> Result<(), E> {
+        self.no_tone().await
     }
 }

@@ -1,10 +1,13 @@
-#![cfg(feature = "blocking")]
+mod support;
 
 use embedded_hal_mock::eh1::i2c::{Mock as I2cMock, Transaction as I2cTransaction};
 use modulino::LatchRelay;
 
-#[test]
-fn test_latch_relay_control() {
+#[maybe_async_cfg::maybe(
+    sync(feature = "blocking", keep_self),
+    async(not(feature = "blocking"), keep_self)
+)]
+async fn latch_relay_control() {
     let addr = 0x02;
 
     let expectations = [
@@ -24,11 +27,13 @@ fn test_latch_relay_control() {
     let i2c = I2cMock::new(&expectations);
     let mut relay = LatchRelay::new(i2c).unwrap();
 
-    relay.on().unwrap();
-    relay.off().unwrap();
+    relay.on().await.unwrap();
+    relay.off().await.unwrap();
 
-    assert_eq!(relay.is_on().unwrap(), Some(true));
-    assert_eq!(relay.is_on().unwrap(), Some(false));
+    assert_eq!(relay.is_on().await.unwrap(), Some(true));
+    assert_eq!(relay.is_on().await.unwrap(), Some(false));
 
     relay.release().done();
 }
+
+modulino_test!(test_latch_relay_control, latch_relay_control);

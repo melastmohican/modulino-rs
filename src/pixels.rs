@@ -4,7 +4,10 @@
 
 use crate::i2c_device::probe;
 use crate::{Color, Error, I2cDevice, Result, addresses};
+#[cfg(feature = "blocking")]
 use embedded_hal::i2c::I2c;
+#[cfg(not(feature = "blocking"))]
+use embedded_hal_async::i2c::I2c;
 
 /// Number of LEDs on the Modulino Pixels.
 pub const NUM_LEDS: usize = 8;
@@ -43,21 +46,6 @@ where
     /// Create a new Pixels instance with the default address.
     pub fn new(i2c: I2C) -> Result<Self, E> {
         Self::new_with_address(i2c, addresses::PIXELS)
-    }
-
-    /// Discover if a Pixels module is connected.
-    ///
-    /// Probes the default/match addresses and returns the first one that ACKs.
-    pub fn discover(i2c: &mut I2C) -> Result<u8, E> {
-        let addresses = [addresses::PIXELS];
-        for &addr in &addresses {
-            if probe(i2c, addr).is_ok() {
-                return Ok(addr);
-            }
-        }
-        probe(i2c, addresses[0])
-            .map(|_| addresses[0])
-            .map_err(Error::I2c)
     }
 
     /// Create a new Pixels instance with a custom address.
@@ -217,22 +205,52 @@ where
         self
     }
 
+    /// Release the I2C bus.
+    pub fn release(self) -> I2C {
+        self.device.release()
+    }
+}
+
+#[maybe_async_cfg::maybe(
+    sync(feature = "blocking", keep_self),
+    async(not(feature = "blocking"), keep_self)
+)]
+impl<I2C, E> Pixels<I2C>
+where
+    I2C: I2c<Error = E>,
+{
+    /// Discover if a Pixels module is connected.
+    ///
+    /// Probes the default/match addresses and returns the first one that ACKs.
+    pub async fn discover(i2c: &mut I2C) -> Result<u8, E> {
+        let addresses = [addresses::PIXELS];
+        for &addr in &addresses {
+            if probe(i2c, addr).await.is_ok() {
+                return Ok(addr);
+            }
+        }
+        probe(i2c, addresses[0])
+            .await
+            .map(|_| addresses[0])
+            .map_err(Error::I2c)
+    }
+
     /// Apply the current LED states to the hardware.
     ///
     /// This must be called after setting colors for changes to take effect.
-    pub fn show(&mut self) -> Result<(), E> {
-        self.device.write(&self.data)?;
+    pub async fn show(&mut self) -> Result<(), E> {
+        self.device.write(&self.data).await?;
         Ok(())
     }
 
     /// Set a color and immediately show it.
-    pub fn set_color_show(&mut self, index: usize, color: Color, brightness: u8) -> Result<(), E> {
+    pub async fn set_color_show(
+        &mut self,
+        index: usize,
+        color: Color,
+        brightness: u8,
+    ) -> Result<(), E> {
         self.set_color(index, color, brightness)?;
-        self.show()
-    }
-
-    /// Release the I2C bus.
-    pub fn release(self) -> I2C {
-        self.device.release()
+        self.show().await
     }
 }
