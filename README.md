@@ -20,7 +20,7 @@ This crate provides drivers for the Arduino Modulino family of breakout boards, 
 | `Distance` | VL53L4CD | **Internal** | 0x29 |
 | `Movement` | LSM6DSOX | **Internal** | 0x6A/0x6B |
 | `Knob` | Custom MCU | **Internal** | 0x3A/0x3B |
-| `Thermo` | HS3003 (before v0.5), GXHT30C / SHT3x (v0.5 and later) | **External** (`hs3003`) for HS3003, **Internal** for SHT3x; auto-detected | 0x44 / 0x45 |
+| `Thermo` | HS3003 (before v0.5), GXHT30C / SHT3x (v0.5 and later) | **External** (`hs3003` for the HS3003, `gxht30c` for the SHT3x); auto-detected | 0x44 / 0x45 |
 | `Joystick` | Custom MCU | **Internal** | 0x2C |
 | `LatchRelay` | Custom MCU | **Internal** | 0x02 |
 | `Vibro` | Custom MCU | **Internal** | 0x38 |

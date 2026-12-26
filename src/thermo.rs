@@ -25,6 +25,15 @@
 //! Unlike the Arduino library, no soft reset is sent to the SHT3x (this driver has no delay
 //! provider at construction time).
 //!
+//! # Measurement
+//!
+//! [`Thermo::read`] takes a single-shot, high-repeatability measurement on both chips. On an
+//! SHT3x that is command `0x2400` with a 15 ms wait, and both CRCs are checked
+//! ([`Error::DataError`] on a mismatch). Arduino_Modulino's `ModulinoThermo` takes the fast,
+//! low-repeatability read instead (`0x2416`, 4 ms, no CRC check), so Arduino readings are
+//! slightly noisier. The [`gxht30c`](https://crates.io/crates/gxht30c) crate offers that
+//! measurement as `read_fast` if you want it.
+//!
 //! Bench-tested on a Raspberry Pi Pico 2 (`rp235x-hal`) with a v0.3 board alone (`0x44`, HS3003),
 //! a v0.5 board alone (`0x45`, SHT3x) and both chained (the v0.3 board is found first).
 
@@ -123,6 +132,13 @@ const SHT3X_STATUS_RESERVED_MASK: u16 = 0x53EC;
 ///
 /// Bench-tested on a Raspberry Pi Pico 2 (`rp235x-hal`) with a v0.3 board alone, a v0.5 board alone
 /// and both chained.
+///
+/// # Measurement
+///
+/// [`read`](Self::read) takes a single-shot, high-repeatability measurement on both chips (on an
+/// SHT3x: command `0x2400`, 15 ms, both CRCs checked). Arduino_Modulino takes the fast,
+/// low-repeatability SHT3x read (`0x2416`, 4 ms, no CRC check), so its readings are slightly
+/// noisier. See the module documentation.
 ///
 /// # Example
 ///
