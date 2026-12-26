@@ -34,6 +34,14 @@ jobs:
             args: --all-features --workspace -- -D warnings
           - command: doc
             args: --no-deps --all-features
+          # Async API (`blocking` off). `--all-features` above enables `blocking`, which wins,
+          # so the async build needs its own jobs.
+          - command: check
+            args: --no-default-features --all-targets
+          - command: test
+            args: --no-default-features --workspace
+          - command: clippy
+            args: --no-default-features --workspace --all-targets -- -D warnings
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
@@ -57,6 +65,9 @@ jobs:
           - riscv32imac-unknown-none-elf    # ESP32-C3/C6
           - thumbv6m-none-eabi             # RP2040 (Cortex-M0+)
           - thumbv7em-none-eabihf          # STM32/Cortex-M4F
+        args:
+          - ""                       # blocking (default)
+          - "--no-default-features"  # async
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
@@ -68,7 +79,7 @@ jobs:
       - name: Enable caching
         uses: Swatinem/rust-cache@v2
       - name: Build library
-        run: cargo check --target ${{ matrix.target }}
+        run: cargo check --target ${{ matrix.target }} ${{ matrix.args }}
 
   security_audit:
     name: Security Audit
