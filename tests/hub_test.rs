@@ -1,10 +1,13 @@
-#![cfg(feature = "blocking")]
+mod support;
 
 use embedded_hal_mock::eh1::i2c::{Mock as I2cMock, Transaction as I2cTransaction};
 use modulino::Hub;
 
-#[test]
-fn test_hub_select_and_clear() {
+#[maybe_async_cfg::maybe(
+    sync(feature = "blocking", keep_self),
+    async(not(feature = "blocking"), keep_self)
+)]
+async fn hub_select_and_clear() {
     let addr = 0x70; // Default TCA9548A multiplexer address
 
     let expectations = [
@@ -19,9 +22,11 @@ fn test_hub_select_and_clear() {
     let i2c = I2cMock::new(&expectations);
     let mut hub = Hub::new(i2c);
 
-    hub.select(0).unwrap();
-    hub.select(5).unwrap();
-    hub.clear().unwrap();
+    hub.select(0).await.unwrap();
+    hub.select(5).await.unwrap();
+    hub.clear().await.unwrap();
 
     hub.release().done();
 }
+
+modulino_test!(test_hub_select_and_clear, hub_select_and_clear);

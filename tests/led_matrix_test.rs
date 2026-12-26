@@ -1,23 +1,32 @@
-#![cfg(feature = "blocking")]
+mod support;
 
-use embedded_hal::delay::DelayNs;
 use embedded_hal_mock::eh1::i2c::{Mock as I2cMock, Transaction as I2cTransaction};
 use modulino::{DisplayMode, LedMatrix};
 
-/// Adds up the requested delays, to check the pause after a mode switch.
+/// Adds up the requested delays, to check the pause after a mode switch. Implements both the
+/// blocking and the async trait.
 #[derive(Default)]
 struct RecordingDelay {
     total_ns: u64,
 }
 
-impl DelayNs for RecordingDelay {
+impl embedded_hal::delay::DelayNs for RecordingDelay {
     fn delay_ns(&mut self, ns: u32) {
         self.total_ns += u64::from(ns);
     }
 }
 
-#[test]
-fn test_led_matrix_coprocessor_monochromatic() {
+impl embedded_hal_async::delay::DelayNs for RecordingDelay {
+    async fn delay_ns(&mut self, ns: u32) {
+        self.total_ns += u64::from(ns);
+    }
+}
+
+#[maybe_async_cfg::maybe(
+    sync(feature = "blocking", keep_self),
+    async(not(feature = "blocking"), keep_self)
+)]
+async fn led_matrix_coprocessor_monochromatic() {
     let addr = 0x39;
 
     let expectations = [
@@ -35,17 +44,25 @@ fn test_led_matrix_coprocessor_monochromatic() {
     let i2c = I2cMock::new(&expectations);
     let mut matrix = LedMatrix::new(i2c);
 
-    matrix.init(&mut RecordingDelay::default()).unwrap();
+    matrix.init(&mut RecordingDelay::default()).await.unwrap();
     assert_eq!(matrix.mode(), DisplayMode::MonochromaticVertical);
 
     matrix.set_pixel(0, 0, 255).unwrap();
-    matrix.show().unwrap();
+    matrix.show().await.unwrap();
 
     matrix.release().done();
 }
 
-#[test]
-fn test_led_matrix_coprocessor_mode_switch() {
+modulino_test!(
+    test_led_matrix_coprocessor_monochromatic,
+    led_matrix_coprocessor_monochromatic
+);
+
+#[maybe_async_cfg::maybe(
+    sync(feature = "blocking", keep_self),
+    async(not(feature = "blocking"), keep_self)
+)]
+async fn led_matrix_coprocessor_mode_switch() {
     let addr = 0x39;
 
     let expectations = [
@@ -69,20 +86,29 @@ fn test_led_matrix_coprocessor_mode_switch() {
     let i2c = I2cMock::new(&expectations);
     let mut matrix = LedMatrix::new(i2c);
 
-    matrix.init(&mut RecordingDelay::default()).unwrap();
+    matrix.init(&mut RecordingDelay::default()).await.unwrap();
     matrix
         .set_mode(DisplayMode::Grayscale, &mut RecordingDelay::default())
+        .await
         .unwrap();
     assert_eq!(matrix.mode(), DisplayMode::Grayscale);
 
     matrix.set_pixel(0, 0, 255).unwrap();
-    matrix.show().unwrap();
+    matrix.show().await.unwrap();
 
     matrix.release().done();
 }
 
-#[test]
-fn test_led_matrix_coprocessor_horizontal() {
+modulino_test!(
+    test_led_matrix_coprocessor_mode_switch,
+    led_matrix_coprocessor_mode_switch
+);
+
+#[maybe_async_cfg::maybe(
+    sync(feature = "blocking", keep_self),
+    async(not(feature = "blocking"), keep_self)
+)]
+async fn led_matrix_coprocessor_horizontal() {
     let addr = 0x39;
 
     let expectations = [
@@ -107,22 +133,31 @@ fn test_led_matrix_coprocessor_horizontal() {
     let i2c = I2cMock::new(&expectations);
     let mut matrix = LedMatrix::new(i2c);
 
-    matrix.init(&mut RecordingDelay::default()).unwrap();
+    matrix.init(&mut RecordingDelay::default()).await.unwrap();
     matrix
         .set_mode(
             DisplayMode::MonochromaticHorizontal,
             &mut RecordingDelay::default(),
         )
+        .await
         .unwrap();
 
     matrix.set_pixel(0, 0, 255).unwrap();
-    matrix.show().unwrap();
+    matrix.show().await.unwrap();
 
     matrix.release().done();
 }
 
-#[test]
-fn test_led_matrix_set_mode_waits_5_ms_after_the_mode_write() {
+modulino_test!(
+    test_led_matrix_coprocessor_horizontal,
+    led_matrix_coprocessor_horizontal
+);
+
+#[maybe_async_cfg::maybe(
+    sync(feature = "blocking", keep_self),
+    async(not(feature = "blocking"), keep_self)
+)]
+async fn led_matrix_set_mode_waits_5_ms_after_the_mode_write() {
     // The pause comes after the write: a frame 1 ms after it froze the module on the Pico 2.
     let addr = 0x39;
     let expectations = [
@@ -132,14 +167,25 @@ fn test_led_matrix_set_mode_waits_5_ms_after_the_mode_write() {
     let mut matrix = LedMatrix::new(I2cMock::new(&expectations));
     let mut delay = RecordingDelay::default();
 
-    matrix.set_mode(DisplayMode::Grayscale, &mut delay).unwrap();
+    matrix
+        .set_mode(DisplayMode::Grayscale, &mut delay)
+        .await
+        .unwrap();
 
     assert_eq!(delay.total_ns, 5_000_000);
     matrix.release().done();
 }
 
-#[test]
-fn test_led_matrix_init_waits_5_ms() {
+modulino_test!(
+    test_led_matrix_set_mode_waits_5_ms_after_the_mode_write,
+    led_matrix_set_mode_waits_5_ms_after_the_mode_write
+);
+
+#[maybe_async_cfg::maybe(
+    sync(feature = "blocking", keep_self),
+    async(not(feature = "blocking"), keep_self)
+)]
+async fn led_matrix_init_waits_5_ms() {
     let addr = 0x39;
     let expectations = [
         I2cTransaction::read(addr, vec![0x39, b'M', b'O', b'N']),
@@ -148,8 +194,10 @@ fn test_led_matrix_init_waits_5_ms() {
     let mut matrix = LedMatrix::new(I2cMock::new(&expectations));
     let mut delay = RecordingDelay::default();
 
-    matrix.init(&mut delay).unwrap();
+    matrix.init(&mut delay).await.unwrap();
 
     assert_eq!(delay.total_ns, 5_000_000);
     matrix.release().done();
 }
+
+modulino_test!(test_led_matrix_init_waits_5_ms, led_matrix_init_waits_5_ms);

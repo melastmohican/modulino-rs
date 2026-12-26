@@ -5,8 +5,14 @@
 
 use crate::i2c_device::probe;
 use crate::{Error, I2cDevice, Result, addresses};
+#[cfg(feature = "blocking")]
 use embedded_hal::delay::DelayNs;
+#[cfg(feature = "blocking")]
 use embedded_hal::i2c::I2c;
+#[cfg(not(feature = "blocking"))]
+use embedded_hal_async::delay::DelayNs;
+#[cfg(not(feature = "blocking"))]
+use embedded_hal_async::i2c::I2c;
 
 /// Pause after a mode switch, in milliseconds.
 ///
@@ -45,21 +51,6 @@ where
         Self::new_with_address(i2c, addresses::LED_MATRIX)
     }
 
-    /// Discover if an LedMatrix module is connected.
-    ///
-    /// Probes the default/match addresses and returns the first one that ACKs.
-    pub fn discover(i2c: &mut I2C) -> Result<u8, E> {
-        let addresses = [addresses::LED_MATRIX];
-        for &addr in &addresses {
-            if probe(i2c, addr).is_ok() {
-                return Ok(addr);
-            }
-        }
-        probe(i2c, addresses[0])
-            .map(|_| addresses[0])
-            .map_err(Error::I2c)
-    }
-
     /// Create a new LedMatrix instance with a custom address.
     pub fn new_with_address(i2c: I2C, address: u8) -> Self {
         Self {
@@ -67,67 +58,6 @@ where
             mode: DisplayMode::default(),
             buffer: [0u8; 48],
         }
-    }
-
-    /// Initialize the LED matrix and set it to default Monochromatic Vertical mode.
-    ///
-    /// Waits 5 ms after the mode write, see [`set_mode`](Self::set_mode).
-    pub fn init<D: DelayNs>(&mut self, delay: &mut D) -> Result<(), E> {
-        self.set_mode(DisplayMode::MonochromaticVertical, delay)?;
-        Ok(())
-    }
-
-    /// Set the display mode for the LED matrix.
-    ///
-    /// This queries the current mode on the device and performs the appropriate
-    /// mode-switch payload write.
-    ///
-    /// Do not repeat the call's write to work around a lost write: the first payload already
-    /// switches the device to the other frame size, and a second one of the old size desyncs
-    /// the firmware and holds the bus until the module is power cycled (bench, Dec 2026).
-    ///
-    /// The call waits 5 ms after the mode write, using `delay`, before it returns. A frame sent
-    /// 1 ms after the write froze the module and the bus on a Raspberry Pi Pico 2; 2 ms or more
-    /// was safe.
-    pub fn set_mode<D: DelayNs>(&mut self, mode: DisplayMode, delay: &mut D) -> Result<(), E> {
-        // Query the current mode from the device by reading 4 bytes (1 pinstrap + 3 identifier)
-        let mut query_buf = [0u8; 4];
-        self.device.read(&mut query_buf)?;
-
-        let device_is_grayscale = &query_buf[1..4] == b"GS4";
-
-        // To switch the mode, the write transaction must match the size expected by
-        // the *current* device mode (48 bytes if currently in grayscale, 12 bytes if monochromatic).
-        if device_is_grayscale {
-            let mut payload = [0u8; 48];
-            match mode {
-                DisplayMode::Grayscale => {
-                    payload[0..3].copy_from_slice(b"GS4");
-                }
-                _ => {
-                    payload[0..3].copy_from_slice(b"MON");
-                }
-            }
-            self.device.write(&payload)?;
-        } else {
-            let mut payload = [0u8; 12];
-            match mode {
-                DisplayMode::Grayscale => {
-                    payload[0..3].copy_from_slice(b"GS4");
-                }
-                _ => {
-                    payload[0..3].copy_from_slice(b"MON");
-                }
-            }
-            self.device.write(&payload)?;
-        }
-
-        // The module is busy switching modes; a frame sent now can freeze it and the bus.
-        delay.delay_ms(MODE_SETTLE_MS);
-
-        self.mode = mode;
-        self.clear_buffer();
-        Ok(())
     }
 
     /// Get the current display mode.
@@ -138,12 +68,6 @@ where
     /// Clear the local frame buffer.
     fn clear_buffer(&mut self) {
         self.buffer = [0u8; 48];
-    }
-
-    /// Turn off all LEDs and update the display.
-    pub fn clear(&mut self) -> Result<(), E> {
-        self.clear_buffer();
-        self.show()
     }
 
     /// Set the brightness of a specific pixel (0-255).
@@ -203,21 +127,6 @@ where
         Ok(())
     }
 
-    /// Set the entire active frame from a slice.
-    ///
-    /// Expects 12 bytes for monochromatic modes or 48 bytes for grayscale mode.
-    pub fn set_frame(&mut self, frame: &[u8]) -> Result<(), E> {
-        let expected_size = match self.mode {
-            DisplayMode::Grayscale => 48,
-            _ => 12,
-        };
-        if frame.len() < expected_size {
-            return Err(Error::InvalidParameter);
-        }
-        self.buffer[0..expected_size].copy_from_slice(&frame[0..expected_size]);
-        self.show()
-    }
-
     /// Convert row-major monochromatic horizontal data to column-major vertical.
     fn convert_to_column_major(data: &mut [u8; 12]) {
         let mut col_major = [0u8; 12];
@@ -234,25 +143,6 @@ where
         *data = col_major;
     }
 
-    /// Render the current local buffer to the display.
-    pub fn show(&mut self) -> Result<(), E> {
-        match self.mode {
-            DisplayMode::MonochromaticVertical => {
-                self.device.write(&self.buffer[0..12])?;
-            }
-            DisplayMode::MonochromaticHorizontal => {
-                let mut col_major = [0u8; 12];
-                col_major.copy_from_slice(&self.buffer[0..12]);
-                Self::convert_to_column_major(&mut col_major);
-                self.device.write(&col_major)?;
-            }
-            DisplayMode::Grayscale => {
-                self.device.write(&self.buffer[0..48])?;
-            }
-        }
-        Ok(())
-    }
-
     /// Get the current local buffer.
     pub fn buffer(&self) -> &[u8] {
         match self.mode {
@@ -264,5 +154,136 @@ where
     /// Release the I2C bus.
     pub fn release(self) -> I2C {
         self.device.release()
+    }
+}
+
+#[maybe_async_cfg::maybe(
+    sync(feature = "blocking", keep_self),
+    async(not(feature = "blocking"), keep_self)
+)]
+impl<I2C, E> LedMatrix<I2C>
+where
+    I2C: I2c<Error = E>,
+{
+    /// Discover if an LedMatrix module is connected.
+    ///
+    /// Probes the default/match addresses and returns the first one that ACKs.
+    pub async fn discover(i2c: &mut I2C) -> Result<u8, E> {
+        let addresses = [addresses::LED_MATRIX];
+        for &addr in &addresses {
+            if probe(i2c, addr).await.is_ok() {
+                return Ok(addr);
+            }
+        }
+        probe(i2c, addresses[0])
+            .await
+            .map(|_| addresses[0])
+            .map_err(Error::I2c)
+    }
+
+    /// Initialize the LED matrix and set it to default Monochromatic Vertical mode.
+    ///
+    /// Waits 5 ms after the mode write, see [`set_mode`](Self::set_mode).
+    pub async fn init<D: DelayNs>(&mut self, delay: &mut D) -> Result<(), E> {
+        self.set_mode(DisplayMode::MonochromaticVertical, delay)
+            .await?;
+        Ok(())
+    }
+
+    /// Set the display mode for the LED matrix.
+    ///
+    /// This queries the current mode on the device and performs the appropriate
+    /// mode-switch payload write.
+    ///
+    /// Do not repeat the call's write to work around a lost write: the first payload already
+    /// switches the device to the other frame size, and a second one of the old size desyncs
+    /// the firmware and holds the bus until the module is power cycled (bench, Dec 2026).
+    ///
+    /// The call waits 5 ms after the mode write, using `delay`, before it returns. A frame sent
+    /// 1 ms after the write froze the module and the bus on a Raspberry Pi Pico 2; 2 ms or more
+    /// was safe.
+    pub async fn set_mode<D: DelayNs>(
+        &mut self,
+        mode: DisplayMode,
+        delay: &mut D,
+    ) -> Result<(), E> {
+        // Query the current mode from the device by reading 4 bytes (1 pinstrap + 3 identifier)
+        let mut query_buf = [0u8; 4];
+        self.device.read(&mut query_buf).await?;
+
+        let device_is_grayscale = &query_buf[1..4] == b"GS4";
+
+        // To switch the mode, the write transaction must match the size expected by
+        // the *current* device mode (48 bytes if currently in grayscale, 12 bytes if monochromatic).
+        if device_is_grayscale {
+            let mut payload = [0u8; 48];
+            match mode {
+                DisplayMode::Grayscale => {
+                    payload[0..3].copy_from_slice(b"GS4");
+                }
+                _ => {
+                    payload[0..3].copy_from_slice(b"MON");
+                }
+            }
+            self.device.write(&payload).await?;
+        } else {
+            let mut payload = [0u8; 12];
+            match mode {
+                DisplayMode::Grayscale => {
+                    payload[0..3].copy_from_slice(b"GS4");
+                }
+                _ => {
+                    payload[0..3].copy_from_slice(b"MON");
+                }
+            }
+            self.device.write(&payload).await?;
+        }
+
+        // The module is busy switching modes; a frame sent now can freeze it and the bus.
+        delay.delay_ms(MODE_SETTLE_MS).await;
+
+        self.mode = mode;
+        self.clear_buffer();
+        Ok(())
+    }
+
+    /// Turn off all LEDs and update the display.
+    pub async fn clear(&mut self) -> Result<(), E> {
+        self.clear_buffer();
+        self.show().await
+    }
+
+    /// Set the entire active frame from a slice.
+    ///
+    /// Expects 12 bytes for monochromatic modes or 48 bytes for grayscale mode.
+    pub async fn set_frame(&mut self, frame: &[u8]) -> Result<(), E> {
+        let expected_size = match self.mode {
+            DisplayMode::Grayscale => 48,
+            _ => 12,
+        };
+        if frame.len() < expected_size {
+            return Err(Error::InvalidParameter);
+        }
+        self.buffer[0..expected_size].copy_from_slice(&frame[0..expected_size]);
+        self.show().await
+    }
+
+    /// Render the current local buffer to the display.
+    pub async fn show(&mut self) -> Result<(), E> {
+        match self.mode {
+            DisplayMode::MonochromaticVertical => {
+                self.device.write(&self.buffer[0..12]).await?;
+            }
+            DisplayMode::MonochromaticHorizontal => {
+                let mut col_major = [0u8; 12];
+                col_major.copy_from_slice(&self.buffer[0..12]);
+                Self::convert_to_column_major(&mut col_major);
+                self.device.write(&col_major).await?;
+            }
+            DisplayMode::Grayscale => {
+                self.device.write(&self.buffer[0..48]).await?;
+            }
+        }
+        Ok(())
     }
 }

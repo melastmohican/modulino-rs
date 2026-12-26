@@ -52,13 +52,11 @@ mod buzzer;
 mod color;
 mod distance;
 mod error;
-#[cfg(feature = "blocking")]
 mod hub;
 mod i2c_device;
 mod joystick;
 mod knob;
 mod latch_relay;
-#[cfg(feature = "blocking")]
 mod led_matrix;
 mod light;
 #[cfg(feature = "blocking")]
@@ -75,13 +73,11 @@ pub use buzzer::{Buzzer, Note};
 pub use color::Color;
 pub use distance::Distance;
 pub use error::{Error, Result};
-#[cfg(feature = "blocking")]
 pub use hub::{Hub, HubPort};
 pub use i2c_device::I2cDevice;
 pub use joystick::Joystick;
 pub use knob::Knob;
 pub use latch_relay::LatchRelay;
-#[cfg(feature = "blocking")]
 pub use led_matrix::{DisplayMode, LedMatrix};
 pub use light::{Gain, Light, LightMeasurement, MeasurementRate, Resolution};
 #[cfg(feature = "blocking")]
