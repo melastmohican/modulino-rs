@@ -37,7 +37,7 @@ Add this to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-modulino = "0.2"
+modulino = "0.5"
 ```
 
 ### Example: RGB LEDs
@@ -322,13 +322,72 @@ hub.select(2)?;
 hub.clear()?;
 ```
 
-## Features
+## Cargo features
 
-- `defmt`: Enable `defmt` formatting for error types (useful for embedded debugging)
+| Feature | Default | Description |
+| :--- | :---: | :--- |
+| `blocking` | yes | The plain `embedded-hal` 1.0 API used in every example above. Disabling it (`default-features = false`) switches every driver to its `embedded-hal-async` counterpart: same types, same method names, same `Result`s, just `.await`ed. |
+| `defmt` | no | Derives `defmt::Format` on the error types, for logging on embedded targets. |
+
+`blocking` and async are mutually exclusive, not additive: a bus is one or the other. If both end
+up enabled in one build (another crate in the dependency tree turns `blocking` back on), blocking
+wins. docs.rs shows the blocking API only.
+
+```toml
+# Blocking (default)
+modulino = "0.5"
+
+# Async
+modulino = { version = "0.5", default-features = false }
+
+# Either, with defmt logging
+modulino = { version = "0.5", features = ["defmt"] }
+```
+
+## Async
+
+With `default-features = false` every driver uses `embedded-hal-async`. The method names do not
+change; the methods that use the bus become `async fn`, and the constructors that talk to the bus
+(`Knob::new`, `Buttons::new`, `Thermo::new` and others) too. Constructors that only build the
+driver (`Distance::new`, `Light::new`, `LedMatrix::new`, `Pressure::new`, `Hub::new`) stay plain.
+Methods that take a delay take an `embedded_hal_async::delay::DelayNs`, for example
+`embassy_time::Delay`.
+
+```rust
+use embassy_rp::i2c::{Config, I2c};
+use modulino::{Knob, Thermo};
+
+// Modulinos run at 100 kHz.
+let mut config = Config::default();
+config.frequency = 100_000;
+let i2c = I2c::new_async(p.I2C0, p.PIN_5, p.PIN_4, Irqs, config);
+
+let mut knob = Knob::new(i2c).await?;
+if knob.update().await? {
+    defmt::info!("value {}", knob.value());
+}
+```
+
+```rust
+let mut thermo = Thermo::new(i2c).await?;
+let m = thermo.read(&mut embassy_time::Delay).await?;
+```
+
+The async mode was run on a Raspberry Pi Pico 2 with `embassy-rp` 0.10 (December 2026): Knob,
+Buttons, Thermo (HS3003 and SHT3x), Movement, Distance, Light, LedMatrix, Pixels, Buzzer, Vibro,
+Joystick, LatchRelay, Hub and Motors (bus only, the motors had no power). Pressure and OptoRelay
+have no board to test. The blocking mode was run on the same board with `rp235x-hal`.
+
+Your own crate can follow the feature:
 
 ```toml
 [dependencies]
-modulino = { version = "0.2", features = ["defmt"] }
+modulino = { version = "0.5", default-features = false }
+embedded-hal-async = "1.0"
+
+[features]
+default = ["blocking"]
+blocking = ["modulino/blocking"]   # the name must be `blocking`
 ```
 
 ## Hardware Requirements

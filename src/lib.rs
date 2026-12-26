@@ -17,6 +17,9 @@
 //! - [`LedMatrix`] - 12x8 LED matrix display
 //! - [`Pressure`] - Barometric pressure and temperature sensor
 //! - [`Light`] - RGB and ambient light sensor
+//! - [`OptoRelay`] - Opto-isolated relay module (experimental)
+//! - [`Hub`] - I2C multiplexer (TCA9548A) with eight ports
+//! - [`Motors`] - Two DC motors or one stepper motor
 //!
 //! ## Example
 //!
@@ -33,8 +36,38 @@
 //! pixels.show()?;
 //! ```
 //!
-//! ## Features
+//! ## Cargo features
 //!
+//! - `blocking` *(default)*: the plain `embedded-hal` 1.0 API used in the examples above.
+//!   Disabling it (`default-features = false`) switches every driver to its
+//!   `embedded-hal-async` counterpart. The two modes are mutually exclusive, not additive: a bus
+//!   is one or the other, and if both end up enabled (another crate in the build turns
+//!   `blocking` back on), blocking wins.
+//!
+//!   ```toml
+//!   modulino = { version = "0.5", default-features = false }
+//!   ```
+//!
+//!   The async shape mirrors the blocking one: the same types, the same method names, the same
+//!   `Result`s, generated from one source per driver. Methods that use the bus are `async fn`
+//!   (`new` too, where it talks to the bus; constructors that only build the driver, such as
+//!   `Distance::new`, `Light::new`, `LedMatrix::new` and `Hub::new`, stay plain functions).
+//!   Methods that take a delay (`Thermo::read`, `Distance::init`, `Light::init`,
+//!   `LedMatrix::init` and others) take an `embedded_hal_async::delay::DelayNs` in async mode,
+//!   for example `embassy_time::Delay`, and an `embedded_hal::delay::DelayNs` in blocking mode.
+//!   Run the bus at 100 kHz in both modes (`embassy_rp::i2c::Config { frequency: 100_000, .. }`).
+//!
+//!   ```rust,ignore
+//!   // Async mode, Embassy on a Raspberry Pi Pico 2
+//!   let i2c = I2c::new_async(p.I2C0, p.PIN_5, p.PIN_4, Irqs, config);
+//!   let mut knob = Knob::new(i2c).await?;
+//!   knob.update().await?;
+//!
+//!   let mut thermo = Thermo::new(i2c2).await?;
+//!   let m = thermo.read(&mut embassy_time::Delay).await?;
+//!   ```
+//!
+//!   docs.rs builds the blocking API only; the async signatures are the same with `.await`.
 //! - `defmt`: Enable `defmt` debug formatting for error types
 //!
 //! ## Hardware Requirements
