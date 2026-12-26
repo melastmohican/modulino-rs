@@ -118,11 +118,11 @@ let mut distance = Distance::new(i2c);
 distance.init(&mut delay)?;
 
 // Start continuous ranging
-distance.start_ranging()?;
+distance.start_ranging(&mut delay)?;
 
 // Read distance in millimeters once a measurement is ready
 if distance.data_ready()? {
-    match distance.read_distance()? {
+    match distance.read_distance(&mut delay)? {
         Some(mm) => println!("Distance: {} mm", mm),
         None => println!("No valid range (out of range or covered)"),
     }

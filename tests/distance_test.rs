@@ -4,12 +4,27 @@ use embedded_hal::delay::DelayNs;
 use embedded_hal_mock::eh1::i2c::{Mock as I2cMock, Transaction as I2cTransaction};
 use modulino::{Distance, Error};
 
-/// `init()` here never waits, so the delay does nothing.
+/// Does not wait, so the delay does nothing.
 struct NoDelay;
 
 impl DelayNs for NoDelay {
     fn delay_ns(&mut self, _ns: u32) {}
 }
+
+/// Adds up the requested delays, to check the pause before a write that follows a read.
+#[derive(Default)]
+struct RecordingDelay {
+    total_ns: u64,
+}
+
+impl DelayNs for RecordingDelay {
+    fn delay_ns(&mut self, ns: u32) {
+        self.total_ns += u64::from(ns);
+    }
+}
+
+/// The pause before a write that follows a read: 300 us.
+const GAP_NS: u64 = 300_000;
 
 // We skip init() in these tests because it requires mocking hundreds of writes.
 // We assume the device is already initialized and test the read sequence.
@@ -21,9 +36,7 @@ fn read_transactions(addr: u8, status: u8, spad_nb: [u8; 2], mm: [u8; 2]) -> Vec
         I2cTransaction::write_read(addr, vec![0x00, 0x89], vec![status]),
         I2cTransaction::write_read(addr, vec![0x00, 0x8C], spad_nb.to_vec()),
         I2cTransaction::write_read(addr, vec![0x00, 0x96], mm.to_vec()),
-        // Written 3 times: a write right after a read is lost on rp235x-hal.
-        I2cTransaction::write(addr, vec![0x00, 0x86, 0x01]),
-        I2cTransaction::write(addr, vec![0x00, 0x86, 0x01]),
+        // Written once, after a 300 us pause: a write right after a read is lost on rp235x-hal.
         I2cTransaction::write(addr, vec![0x00, 0x86, 0x01]),
     ]
 }
@@ -35,7 +48,7 @@ fn test_distance_valid_reading() {
     let expectations = read_transactions(addr, 0x09, [0x10, 0x00], [0x01, 0xF4]);
     let mut distance = Distance::new(I2cMock::new(&expectations));
 
-    assert_eq!(distance.read_distance().unwrap(), Some(500));
+    assert_eq!(distance.read_distance(&mut NoDelay).unwrap(), Some(500));
 
     distance.release().done();
 }
@@ -51,9 +64,9 @@ fn test_distance_invalid_status_returns_none() {
     expectations.extend(read_transactions(addr, 0x00, [0x10, 0x00], [0x01, 0xF4]));
     let mut distance = Distance::new(I2cMock::new(&expectations));
 
-    assert_eq!(distance.read_distance().unwrap(), None);
-    assert_eq!(distance.read_distance().unwrap(), None);
-    assert_eq!(distance.read_distance().unwrap(), None);
+    assert_eq!(distance.read_distance(&mut NoDelay).unwrap(), None);
+    assert_eq!(distance.read_distance(&mut NoDelay).unwrap(), None);
+    assert_eq!(distance.read_distance(&mut NoDelay).unwrap(), None);
 
     distance.release().done();
 }
@@ -65,7 +78,7 @@ fn test_distance_status_masks_upper_bits() {
     let expectations = read_transactions(addr, 0xE9, [0x10, 0x00], [0x00, 0x64]);
     let mut distance = Distance::new(I2cMock::new(&expectations));
 
-    assert_eq!(distance.read_distance().unwrap(), Some(100));
+    assert_eq!(distance.read_distance(&mut NoDelay).unwrap(), Some(100));
 
     distance.release().done();
 }
@@ -77,7 +90,7 @@ fn test_distance_zero_spads_returns_none() {
     let expectations = read_transactions(addr, 0x09, [0x00, 0xFF], [0x01, 0xF4]);
     let mut distance = Distance::new(I2cMock::new(&expectations));
 
-    assert_eq!(distance.read_distance().unwrap(), None);
+    assert_eq!(distance.read_distance(&mut NoDelay).unwrap(), None);
 
     distance.release().done();
 }
@@ -125,11 +138,6 @@ fn init_transactions(addr: u8) -> Vec<I2cTransaction> {
             addr,
             vec![0x00, 0x2D + i as u8, *byte],
         ));
-        if i == 0 {
-            // The first write after the id and boot reads is lost on rp235x-hal: 3 writes in all.
-            t.push(I2cTransaction::write(addr, vec![0x00, 0x2D, *byte]));
-            t.push(I2cTransaction::write(addr, vec![0x00, 0x2D, *byte]));
-        }
     }
     t.extend([
         // Start VHV (SYSTEM_START 0x0087 = 0x40).
@@ -137,9 +145,7 @@ fn init_transactions(addr: u8) -> Vec<I2cTransaction> {
         // Data ready: GPIO_HV_MUX_CTRL polarity bit set, GPIO_TIO_HV_STATUS bit 0 clear.
         I2cTransaction::write_read(addr, vec![0x00, 0x30], vec![0x10]),
         I2cTransaction::write_read(addr, vec![0x00, 0x31], vec![0x00]),
-        // Clear interrupt (3 times, it follows reads), stop ranging.
-        I2cTransaction::write(addr, vec![0x00, 0x86, 0x01]),
-        I2cTransaction::write(addr, vec![0x00, 0x86, 0x01]),
+        // Clear interrupt (it follows reads, so after a pause), stop ranging.
         I2cTransaction::write(addr, vec![0x00, 0x86, 0x01]),
         I2cTransaction::write(addr, vec![0x00, 0x87, 0x00]),
         // VHV loop bound, 0x000B, 0x0024.
@@ -228,7 +234,7 @@ fn test_distance_init_data_ready_timeout_stops_ranging() {
     let mut expectations = init_transactions(addr);
     // Keep the traffic up to and including "start VHV" (id, boot, 91 table writes, 0x87 = 0x40),
     // then the data-ready flag never comes: polarity bit set (0x10) and status bit 0 set.
-    expectations.truncate(1 + 1 + 91 + 2 + 1);
+    expectations.truncate(1 + 1 + 91 + 1);
     for _ in 0..POLLS_BEFORE_TIMEOUT {
         expectations.push(I2cTransaction::write_read(
             addr,
@@ -242,10 +248,8 @@ fn test_distance_init_data_ready_timeout_stops_ranging() {
         ));
     }
     // The driver stops ranging before it reports the timeout, so the sensor is not left running.
-    // The stop follows reads, so it is written 3 times.
-    for _ in 0..3 {
-        expectations.push(I2cTransaction::write(addr, vec![0x00, 0x87, 0x00]));
-    }
+    // The stop follows reads, so it comes after a 300 us pause.
+    expectations.push(I2cTransaction::write(addr, vec![0x00, 0x87, 0x00]));
     let mut distance = Distance::new(I2cMock::new(&expectations));
 
     let result = distance.init(&mut NoDelay);
@@ -268,9 +272,7 @@ fn set_range_timing_continuous(addr: u8, inter: u32, a: u16, b: u16) -> Vec<I2cT
     write_inter.extend(inter.to_be_bytes());
     vec![
         I2cTransaction::write_read(addr, vec![0x00, 0x06], OSC_FREQ.to_vec()),
-        // Written 3 times: a write right after a read is lost on rp235x-hal.
-        I2cTransaction::write(addr, write_inter.clone()),
-        I2cTransaction::write(addr, write_inter.clone()),
+        // After a 300 us pause: a write right after a read is lost on rp235x-hal.
         I2cTransaction::write(addr, write_inter),
         I2cTransaction::write(addr, vec![0x00, 0x5E, (a >> 8) as u8, a as u8]),
         I2cTransaction::write(addr, vec![0x00, 0x61, (b >> 8) as u8, b as u8]),
@@ -291,7 +293,7 @@ fn test_distance_range_timing_continuous_matches_st() {
         let expectations = set_range_timing_continuous(addr, 0, a, b);
         let mut distance = Distance::new(I2cMock::new(&expectations));
 
-        distance.set_range_timing(budget, 0).unwrap();
+        distance.set_range_timing(budget, 0, &mut NoDelay).unwrap();
 
         distance.release().done();
     }
@@ -313,15 +315,15 @@ fn test_distance_range_timing_autonomous_matches_st() {
         let expectations = [
             I2cTransaction::write_read(addr, vec![0x00, 0x06], OSC_FREQ.to_vec()),
             I2cTransaction::write_read(addr, vec![0x00, 0xDE], calib.to_vec()),
-            I2cTransaction::write(addr, write_inter.clone()),
-            I2cTransaction::write(addr, write_inter.clone()),
             I2cTransaction::write(addr, write_inter),
             I2cTransaction::write(addr, vec![0x00, 0x5E, (a >> 8) as u8, a as u8]),
             I2cTransaction::write(addr, vec![0x00, 0x61, (b >> 8) as u8, b as u8]),
         ];
         let mut distance = Distance::new(I2cMock::new(&expectations));
 
-        distance.set_range_timing(budget, inter_ms).unwrap();
+        distance
+            .set_range_timing(budget, inter_ms, &mut NoDelay)
+            .unwrap();
 
         distance.release().done();
     }
@@ -340,7 +342,7 @@ fn test_distance_range_timing_rejects_invalid_arguments() {
         )];
         let mut distance = Distance::new(I2cMock::new(&expectations));
 
-        let result = distance.set_range_timing(budget, inter);
+        let result = distance.set_range_timing(budget, inter, &mut NoDelay);
 
         assert!(
             matches!(result, Err(Error::InvalidParameter)),
@@ -356,7 +358,7 @@ fn test_distance_range_timing_rejects_invalid_arguments() {
     )];
     let mut distance = Distance::new(I2cMock::new(&expectations));
     assert!(matches!(
-        distance.set_range_timing(20, 0),
+        distance.set_range_timing(20, 0, &mut NoDelay),
         Err(Error::InvalidParameter)
     ));
     distance.release().done();
@@ -370,12 +372,10 @@ fn test_distance_start_ranging_continuous_writes_0x21() {
         I2cTransaction::write_read(addr, vec![0x00, 0x6C], vec![0, 0, 0, 0]),
         // Written 3 times: a write right after a read is lost on rp235x-hal.
         I2cTransaction::write(addr, vec![0x00, 0x87, 0x21]),
-        I2cTransaction::write(addr, vec![0x00, 0x87, 0x21]),
-        I2cTransaction::write(addr, vec![0x00, 0x87, 0x21]),
     ];
     let mut distance = Distance::new(I2cMock::new(&expectations));
 
-    distance.start_ranging().unwrap();
+    distance.start_ranging(&mut NoDelay).unwrap();
 
     distance.release().done();
 }
@@ -386,12 +386,113 @@ fn test_distance_start_ranging_autonomous_writes_0x40() {
     let expectations = [
         I2cTransaction::write_read(addr, vec![0x00, 0x6C], vec![0x00, 0x00, 0x67, 0x06]),
         I2cTransaction::write(addr, vec![0x00, 0x87, 0x40]),
-        I2cTransaction::write(addr, vec![0x00, 0x87, 0x40]),
-        I2cTransaction::write(addr, vec![0x00, 0x87, 0x40]),
     ];
     let mut distance = Distance::new(I2cMock::new(&expectations));
 
-    distance.start_ranging().unwrap();
+    distance.start_ranging(&mut NoDelay).unwrap();
 
+    distance.release().done();
+}
+
+// The gap tests below count the pauses before a write that follows a read (300 us each) with a
+// recording delay; the transaction lists above already show that each write goes out once.
+
+#[test]
+fn test_distance_read_distance_pauses_before_the_interrupt_clear() {
+    let addr = 0x29;
+    let expectations = read_transactions(addr, 0x09, [0x10, 0x00], [0x01, 0xF4]);
+    let mut distance = Distance::new(I2cMock::new(&expectations));
+    let mut delay = RecordingDelay::default();
+
+    distance.read_distance(&mut delay).unwrap();
+
+    assert_eq!(delay.total_ns, GAP_NS);
+    distance.release().done();
+}
+
+#[test]
+fn test_distance_clear_interrupt_pauses_once() {
+    let addr = 0x29;
+    let expectations = [I2cTransaction::write(addr, vec![0x00, 0x86, 0x01])];
+    let mut distance = Distance::new(I2cMock::new(&expectations));
+    let mut delay = RecordingDelay::default();
+
+    distance.clear_interrupt(&mut delay).unwrap();
+
+    assert_eq!(delay.total_ns, GAP_NS);
+    distance.release().done();
+}
+
+#[test]
+fn test_distance_start_ranging_pauses_before_the_start_byte() {
+    let addr = 0x29;
+    let expectations = [
+        I2cTransaction::write_read(addr, vec![0x00, 0x6C], vec![0, 0, 0, 0]),
+        I2cTransaction::write(addr, vec![0x00, 0x87, 0x21]),
+    ];
+    let mut distance = Distance::new(I2cMock::new(&expectations));
+    let mut delay = RecordingDelay::default();
+
+    distance.start_ranging(&mut delay).unwrap();
+
+    assert_eq!(delay.total_ns, GAP_NS);
+    distance.release().done();
+}
+
+#[test]
+fn test_distance_set_range_timing_pauses_before_the_first_write() {
+    let addr = 0x29;
+    let expectations = set_range_timing_continuous(addr, 0, 0x01B2, 0x01EE);
+    let mut distance = Distance::new(I2cMock::new(&expectations));
+    let mut delay = RecordingDelay::default();
+
+    distance.set_range_timing(20, 0, &mut delay).unwrap();
+
+    assert_eq!(delay.total_ns, GAP_NS);
+    distance.release().done();
+}
+
+#[test]
+fn test_distance_init_pauses_three_times_and_polls_nothing() {
+    // Boots and has data ready at once: one pause before the configuration table, one before the
+    // interrupt clear, one before the range timing. No 1 ms polling waits.
+    let addr = 0x29;
+    let expectations = init_transactions(addr);
+    let mut distance = Distance::new(I2cMock::new(&expectations));
+    let mut delay = RecordingDelay::default();
+
+    distance.init(&mut delay).unwrap();
+
+    assert_eq!(delay.total_ns, 3 * GAP_NS);
+    distance.release().done();
+}
+
+#[test]
+fn test_distance_init_data_ready_timeout_pauses_before_the_stop() {
+    // 1000 polls wait 1 ms each, then one pause of 300 us before the stop write; the table pause
+    // comes first.
+    let addr = 0x29;
+    let mut expectations = init_transactions(addr);
+    expectations.truncate(1 + 1 + 91 + 1);
+    for _ in 0..POLLS_BEFORE_TIMEOUT {
+        expectations.push(I2cTransaction::write_read(
+            addr,
+            vec![0x00, 0x30],
+            vec![0x10],
+        ));
+        expectations.push(I2cTransaction::write_read(
+            addr,
+            vec![0x00, 0x31],
+            vec![0x01],
+        ));
+    }
+    expectations.push(I2cTransaction::write(addr, vec![0x00, 0x87, 0x00]));
+    let mut distance = Distance::new(I2cMock::new(&expectations));
+    let mut delay = RecordingDelay::default();
+
+    let result = distance.init(&mut delay);
+
+    assert!(matches!(result, Err(Error::Timeout)));
+    assert_eq!(delay.total_ns, 2 * GAP_NS + 1000 * 1_000_000);
     distance.release().done();
 }

@@ -27,14 +27,14 @@ const VL53L4CD_RESULT_OSC_CALIBRATE_VAL: u16 = 0x00DE;
 /// Model id of a VL53L4CD (and of a VL53L4ED), checked by `VL53L4CD::InitSensor`.
 const VL53L4CD_MODEL_ID: u16 = 0xEBAA;
 
-/// How many times a register is written when the write follows a read.
+/// Pause before a write that follows a read, in microseconds.
 ///
 /// On a Raspberry Pi Pico 2 (`rp235x-hal`, 100 kHz) a write that starts less than about 100 us
 /// after a read is lost: the sensor is not ready and the HAL does not report it (bench, 22 Dec
-/// 2026: after `write_read`, one or two writes of the interrupt clear never landed, three landed
-/// 39 times in 40, and one write after a pause of 300 us or more landed 40 times in 40). Arduino's
-/// slower `Wire` leaves that gap by itself. Until the API takes a delay, such a write is repeated.
-const WRITES_AFTER_READ: usize = 3;
+/// 2026: after `write_read`, one or two writes of the interrupt clear never landed, three
+/// back-to-back writes landed 39 times in 40, and one write after a pause of 300 us or more
+/// landed 40 times in 40). Arduino's slower `Wire` leaves that gap by itself.
+const WRITE_AFTER_READ_GAP_US: u32 = 300;
 
 /// Polls of 1 ms before `SensorInit` gives up: the loop reads while `i < 1000`, so 1001 reads.
 const POLLS_BEFORE_TIMEOUT: u16 = 1000;
@@ -127,16 +127,12 @@ where
             delay.delay_ms(1);
         }
 
-        // 2. Load default configuration
+        // 2. Load default configuration. The first write follows the id and boot reads, so wait
+        // first: register `0x2D` read back as 0 instead of ST's `0x12` after an immediate write
+        // (see `WRITE_AFTER_READ_GAP_US`).
+        delay.delay_us(WRITE_AFTER_READ_GAP_US);
         for (i, &byte) in VL53L4CD_DEFAULT_CONFIGURATION.iter().enumerate() {
             self.device.write_reg16_u8(0x2D + i as u16, byte)?;
-            if i == 0 {
-                // It follows the id and boot reads: register `0x2D` read back as 0 instead of
-                // ST's `0x12` after one write (see `WRITES_AFTER_READ`).
-                for _ in 1..WRITES_AFTER_READ {
-                    self.device.write_reg16_u8(0x2D, byte)?;
-                }
-            }
         }
 
         // 3. Start VHV
@@ -150,17 +146,16 @@ where
             }
             attempts += 1;
             if attempts > POLLS_BEFORE_TIMEOUT {
-                // Do not leave the sensor ranging when init fails. The stop follows reads, so it
-                // is repeated (see `WRITES_AFTER_READ`).
-                for _ in 0..WRITES_AFTER_READ {
-                    let _ = self.stop_ranging();
-                }
+                // Do not leave the sensor ranging when init fails. The stop follows reads, so
+                // wait first (see `WRITE_AFTER_READ_GAP_US`).
+                delay.delay_us(WRITE_AFTER_READ_GAP_US);
+                let _ = self.stop_ranging();
                 return Err(Error::Timeout);
             }
             delay.delay_ms(1);
         }
 
-        self.clear_interrupt()?;
+        self.clear_interrupt(delay)?;
         self.stop_ranging()?;
 
         // 5. Apply specific settings
@@ -170,7 +165,7 @@ where
         self.device.write_reg16_u16(0x0024, 0x0500)?;
 
         // Arduino_Modulino calls `setRangeTiming(20, 0)` (20 ms budget, continuous) after init.
-        self.set_range_timing(20, 0)?;
+        self.set_range_timing(20, 0, delay)?;
 
         Ok(())
     }
@@ -193,10 +188,13 @@ where
     /// Returns [`Error::InvalidParameter`] outside those limits or if the oscillator frequency
     /// reads 0. [`Distance::init`] sets 20 ms, continuous, as Arduino_Modulino does. Call
     /// [`start_ranging`](Self::start_ranging) after changing the timing while ranging is stopped.
-    pub fn set_range_timing(
+    ///
+    /// The first write follows reads, so it waits 300 us first; `delay` provides that pause.
+    pub fn set_range_timing<D: DelayNs>(
         &mut self,
         timing_budget_ms: u32,
         inter_measurement_ms: u32,
+        delay: &mut D,
     ) -> Result<(), E> {
         let osc_frequency = self.device.read_reg16_u16(VL53L4CD_OSC_FREQ)?;
         if osc_frequency == 0 || !(10..=200).contains(&timing_budget_ms) {
@@ -224,13 +222,12 @@ where
             return Err(Error::InvalidParameter);
         }
 
-        // The reads above come first, so this write follows a read and is repeated (see
-        // `WRITES_AFTER_READ`; bench: `0x006C` kept ST's table value after one write). The two
-        // range registers below follow a write and are not affected.
-        for _ in 0..WRITES_AFTER_READ {
-            self.device
-                .write_reg16_u32(VL53L4CD_INTERMEASUREMENT_MS, inter_measurement)?;
-        }
+        // The reads above come first, so this write follows a read and waits (see
+        // `WRITE_AFTER_READ_GAP_US`; bench: `0x006C` kept ST's table value after an immediate
+        // write). The two range registers below follow a write and are not affected.
+        delay.delay_us(WRITE_AFTER_READ_GAP_US);
+        self.device
+            .write_reg16_u32(VL53L4CD_INTERMEASUREMENT_MS, inter_measurement)?;
 
         let timing_budget_us = timing_budget_us << 12;
         // `x` is 16 for range config A and 12 for B, as in the ST driver.
@@ -257,8 +254,9 @@ where
     /// Port of `VL53L4CD_StartRanging`: writes `0x21` if the inter-measurement period
     /// (`0x006C`) is 0 (continuous mode, the default after [`init`](Self::init)) and `0x40`
     /// otherwise. Unlike the ST driver it does not wait for the first measurement: poll
-    /// [`data_ready`](Self::data_ready).
-    pub fn start_ranging(&mut self) -> Result<(), E> {
+    /// [`data_ready`](Self::data_ready). The start byte follows a read, so it waits 300 us first;
+    /// `delay` provides that pause.
+    pub fn start_ranging<D: DelayNs>(&mut self, delay: &mut D) -> Result<(), E> {
         let mut period = [0u8; 4];
         self.device
             .write_read(&VL53L4CD_INTERMEASUREMENT_MS.to_be_bytes(), &mut period)?;
@@ -267,15 +265,16 @@ where
         } else {
             0x40
         };
-        // The start byte follows the read of `0x006C`; after one write the sensor stayed idle
-        // (see `WRITES_AFTER_READ`). Writing the same start byte again is harmless.
-        for _ in 0..WRITES_AFTER_READ {
-            self.device.write_reg16_u8(VL53L4CD_SYSTEM_START, start)?;
-        }
+        // The start byte follows the read of `0x006C`; after an immediate write the sensor stayed
+        // idle (see `WRITE_AFTER_READ_GAP_US`).
+        delay.delay_us(WRITE_AFTER_READ_GAP_US);
+        self.device.write_reg16_u8(VL53L4CD_SYSTEM_START, start)?;
         Ok(())
     }
 
     /// Stop ranging.
+    ///
+    /// If this follows a read, wait about 300 us first (see the note on `clear_interrupt`).
     pub fn stop_ranging(&mut self) -> Result<(), E> {
         self.device.write_reg16_u8(VL53L4CD_SYSTEM_START, 0x00)?;
         Ok(())
@@ -289,13 +288,14 @@ where
     }
 
     /// Clear the interrupt flag.
-    pub fn clear_interrupt(&mut self) -> Result<(), E> {
-        // It usually follows reads. With one write `data_ready` stayed true after `read_distance`
-        // in 200 of 200 tries on `rp235x-hal` (see `WRITES_AFTER_READ`); a repeated clear is harmless.
-        for _ in 0..WRITES_AFTER_READ {
-            self.device
-                .write_reg16_u8(VL53L4CD_SYSTEM_INTERRUPT_CLEAR, 0x01)?;
-        }
+    ///
+    /// It usually follows reads, so it waits 300 us first; `delay` provides that pause. Without
+    /// it `data_ready` stayed true after `read_distance` in 200 of 200 tries on `rp235x-hal`
+    /// (see `WRITE_AFTER_READ_GAP_US`).
+    pub fn clear_interrupt<D: DelayNs>(&mut self, delay: &mut D) -> Result<(), E> {
+        delay.delay_us(WRITE_AFTER_READ_GAP_US);
+        self.device
+            .write_reg16_u8(VL53L4CD_SYSTEM_INTERRUPT_CLEAR, 0x01)?;
         Ok(())
     }
 
@@ -309,14 +309,15 @@ where
     /// - the number of SPADs used is 0 (the API then forces its status to 255).
     ///
     /// Use [`read_range_status`](Self::read_range_status) to see why a reading was rejected.
-    /// The interrupt is cleared in every case.
-    pub fn read_distance(&mut self) -> Result<Option<u16>, E> {
+    /// The interrupt is cleared in every case, after a 300 us pause (see
+    /// [`clear_interrupt`](Self::clear_interrupt)).
+    pub fn read_distance<D: DelayNs>(&mut self, delay: &mut D) -> Result<Option<u16>, E> {
         let status = self.device.read_reg16_u8(VL53L4CD_RESULT_RANGE_STATUS)? & 0x1F;
         let spad_nb = self.device.read_reg16_u16(VL53L4CD_RESULT_SPAD_NB)?;
         let distance = self
             .device
             .read_reg16_u16(VL53L4CD_RESULT_FINAL_CROSSTALK_CORRECTED_RANGE_MM_SD0)?;
-        self.clear_interrupt()?;
+        self.clear_interrupt(delay)?;
 
         if status != VL53L4CD_RANGE_VALID_RAW || spad_nb / 256 == 0 {
             return Ok(None);
