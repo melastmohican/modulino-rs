@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-26
+
 ### Breaking changes
 - New default-on `blocking` feature. With it (the default) the API is the same as before. With `default-features = false` the drivers switch to `embedded-hal-async`: the same types and method names, but methods that use the bus are `async fn` (`new` too, where it talks to the bus), so a consumer that disables default features gets a different API. The two modes are mutually exclusive (with both, blocking wins), and docs.rs shows only the blocking API. Every driver works in both modes (`Buttons`, `Buzzer`, `Distance`, `Hub`, `Joystick`, `Knob`, `LatchRelay`, `LedMatrix`, `Light`, `Motors`, `Movement`, `OptoRelay`, `Pixels`, `Pressure`, `Thermo`, `Vibro` and `I2cDevice`). Minimum Rust version stays 1.85 in both modes.
 - `Distance::set_range_timing`, `start_ranging`, `clear_interrupt` and `read_distance`, and now also `Light::init` and `Pressure::init`, take a `delay: &mut impl DelayNs` argument (`set_range_timing(budget, inter, delay)`, `Light::init(delay)`), and `Distance::init` uses the delay it already takes. Each waits 300 us before a write that follows a read, which replaces repeating the write three times. On a Raspberry Pi Pico 2 (`rp235x-hal`, 100 kHz) a write that starts less than about 100 us after a read is lost without an error (bench, 22 Dec 2026: one write after a 300 us pause landed 40 of 40, three back-to-back writes landed 39 of 40), so the repeat was a heuristic that depended on the bus speed. Checked on a Raspberry Pi Pico 2 with the pause: `data_ready()` was still true after `read_distance` in 0 of 200 tries (200 of 200 before), and 105 bytes of configuration and range registers read back identical to Arduino_Modulino's.
@@ -109,7 +111,8 @@ Checked against the C++ source, then on a Raspberry Pi Pico 2 (`rp235x-hal`) for
 - `defmt` feature for embedded debugging support
 - Comprehensive documentation and examples
 
-[Unreleased]: https://github.com/melastmohican/modulino-rs/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/melastmohican/modulino-rs/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/melastmohican/modulino-rs/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/melastmohican/modulino-rs/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/melastmohican/modulino-rs/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/melastmohican/modulino-rs/compare/v0.1.0...v0.2.0
