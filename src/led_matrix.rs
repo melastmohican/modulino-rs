@@ -5,7 +5,16 @@
 
 use crate::i2c_device::probe;
 use crate::{Error, I2cDevice, Result, addresses};
+use embedded_hal::delay::DelayNs;
 use embedded_hal::i2c::I2c;
+
+/// Pause after a mode switch, in milliseconds.
+///
+/// On a Raspberry Pi Pico 2 (`rp235x-hal`) a frame sent 1 ms after the mode write froze the module
+/// and the whole I2C bus until it was power cycled; pauses of 2 ms or more were safe (bench,
+/// 24 Dec 2026: 5 rounds each at 50, 20, 10, 5 and 2 ms, no bus errors). 5 ms leaves a margin.
+/// Arduino_Modulino waits 1 ms, which its slower `Wire` makes enough.
+const MODE_SETTLE_MS: u32 = 5;
 
 /// Display mode for the LED Matrix.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -61,8 +70,10 @@ where
     }
 
     /// Initialize the LED matrix and set it to default Monochromatic Vertical mode.
-    pub fn init(&mut self) -> Result<(), E> {
-        self.set_mode(DisplayMode::MonochromaticVertical)?;
+    ///
+    /// Waits 5 ms after the mode write, see [`set_mode`](Self::set_mode).
+    pub fn init<D: DelayNs>(&mut self, delay: &mut D) -> Result<(), E> {
+        self.set_mode(DisplayMode::MonochromaticVertical, delay)?;
         Ok(())
     }
 
@@ -74,7 +85,11 @@ where
     /// Do not repeat the call's write to work around a lost write: the first payload already
     /// switches the device to the other frame size, and a second one of the old size desyncs
     /// the firmware and holds the bus until the module is power cycled (bench, Dec 2026).
-    pub fn set_mode(&mut self, mode: DisplayMode) -> Result<(), E> {
+    ///
+    /// The call waits 5 ms after the mode write, using `delay`, before it returns. A frame sent
+    /// 1 ms after the write froze the module and the bus on a Raspberry Pi Pico 2; 2 ms or more
+    /// was safe.
+    pub fn set_mode<D: DelayNs>(&mut self, mode: DisplayMode, delay: &mut D) -> Result<(), E> {
         // Query the current mode from the device by reading 4 bytes (1 pinstrap + 3 identifier)
         let mut query_buf = [0u8; 4];
         self.device.read(&mut query_buf)?;
@@ -106,6 +121,9 @@ where
             }
             self.device.write(&payload)?;
         }
+
+        // The module is busy switching modes; a frame sent now can freeze it and the bus.
+        delay.delay_ms(MODE_SETTLE_MS);
 
         self.mode = mode;
         self.clear_buffer();

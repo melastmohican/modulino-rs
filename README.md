@@ -221,7 +221,7 @@ println!("Gyro: x={:.2}°/s, y={:.2}°/s, z={:.2}°/s", gyro.x, gyro.y, gyro.z);
 use modulino::LedMatrix;
 
 let mut matrix = LedMatrix::new(i2c);
-matrix.init()?;
+matrix.init(&mut delay)?;
 
 // Set a pixel (x: 0-15, y: 0-5) to full brightness
 matrix.set_pixel(0, 0, 255)?;
