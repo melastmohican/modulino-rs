@@ -9,10 +9,13 @@ use modulino::{PowerLevel, Vibro};
 )]
 async fn vibro_control() {
     let addr = 0x38;
+    // Freq 1000 Hz, duration 0, power 0.
+    let off_frame = vec![0xE8, 0x03, 0x00, 0x00, 0, 0, 0, 0, 0, 0, 0, 0];
 
     let expectations = [
-        // 1. new() calls off() (sends 8 zero bytes)
-        I2cTransaction::write(addr, vec![0u8; 8]),
+        // 1. new() calls off(): the 12-byte frame with duration 0 and power 0. Arduino's 8 zero
+        // bytes do not stop the motor (bench, Dec 2026).
+        I2cTransaction::write(addr, off_frame.clone()),
         // 2. on(500ms, Medium)
         // Freq: 1000Hz (Default) = 0x000003E8 -> [E8, 03, 00, 00]
         // Duration: 500ms = 0x000001F4 -> [F4, 01, 00, 00]
@@ -23,8 +26,8 @@ async fn vibro_control() {
                 0xE8, 0x03, 0x00, 0x00, 0xF4, 0x01, 0x00, 0x00, 0x23, 0x00, 0x00, 0x00,
             ],
         ),
-        // 3. off() (sends 8 zero bytes)
-        I2cTransaction::write(addr, vec![0u8; 8]),
+        // 3. off(), the same frame
+        I2cTransaction::write(addr, off_frame),
     ];
 
     let i2c = I2cMock::new(&expectations);

@@ -183,10 +183,13 @@ where
     }
 
     /// Turn off the vibration motor.
+    ///
+    /// This sends the 12-byte "on" frame with duration 0 and power 0. Arduino's
+    /// `ModulinoVibro::off()` sends 8 zero bytes instead, but the module ignores that: on the bench
+    /// (Dec 2026) a motor started with `on(65000)` kept running for the full minute after it, and
+    /// stopped at once with this frame.
     pub async fn off(&mut self) -> Result<(), E> {
-        let data = [0u8; 8];
-        self.device.write(&data).await?;
-        Ok(())
+        self.on_with_power(0, 0).await
     }
 
     /// Alias for `off()`.
