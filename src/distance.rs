@@ -4,8 +4,14 @@
 
 use crate::i2c_device::probe;
 use crate::{Error, I2cDevice, Result, addresses};
+#[cfg(feature = "blocking")]
 use embedded_hal::delay::DelayNs;
+#[cfg(feature = "blocking")]
 use embedded_hal::i2c::I2c;
+#[cfg(not(feature = "blocking"))]
+use embedded_hal_async::delay::DelayNs;
+#[cfg(not(feature = "blocking"))]
+use embedded_hal_async::i2c::I2c;
 
 // VL53L4CD Register Addresses
 const VL53L4CD_SYSTEM_START: u16 = 0x0087;
@@ -72,26 +78,46 @@ where
         Self::new_with_address(i2c, addresses::DISTANCE)
     }
 
-    /// Discover if a Distance module is connected.
-    ///
-    /// Probes the default/match addresses and returns the first one that ACKs.
-    pub fn discover(i2c: &mut I2C) -> Result<u8, E> {
-        let addresses = [addresses::DISTANCE];
-        for &addr in &addresses {
-            if probe(i2c, addr).is_ok() {
-                return Ok(addr);
-            }
-        }
-        probe(i2c, addresses[0])
-            .map(|_| addresses[0])
-            .map_err(Error::I2c)
-    }
-
     /// Create a new Distance instance with a custom address.
     pub fn new_with_address(i2c: I2C, address: u8) -> Self {
         Self {
             device: I2cDevice::new(i2c, address),
         }
+    }
+
+    /// Get the I2C address.
+    pub fn address(&self) -> u8 {
+        self.device.address
+    }
+
+    /// Release the I2C bus.
+    pub fn release(self) -> I2C {
+        self.device.release()
+    }
+}
+
+#[maybe_async_cfg::maybe(
+    sync(feature = "blocking", keep_self),
+    async(not(feature = "blocking"), keep_self)
+)]
+impl<I2C, E> Distance<I2C>
+where
+    I2C: I2c<Error = E>,
+{
+    /// Discover if a Distance module is connected.
+    ///
+    /// Probes the default/match addresses and returns the first one that ACKs.
+    pub async fn discover(i2c: &mut I2C) -> Result<u8, E> {
+        let addresses = [addresses::DISTANCE];
+        for &addr in &addresses {
+            if probe(i2c, addr).await.is_ok() {
+                return Ok(addr);
+            }
+        }
+        probe(i2c, addresses[0])
+            .await
+            .map(|_| addresses[0])
+            .map_err(Error::I2c)
     }
 
     /// Initialize the sensor.
@@ -104,11 +130,12 @@ where
     /// - [`Error::Timeout`] if the sensor does not boot, or does not report data ready after
     ///   the first measurement, within 1001 polls of 1 ms. After a data-ready timeout ranging
     ///   is stopped before the error is returned.
-    pub fn init<D: DelayNs>(&mut self, delay: &mut D) -> Result<(), E> {
+    pub async fn init<D: DelayNs>(&mut self, delay: &mut D) -> Result<(), E> {
         // 0. Check the chip id
         let id = self
             .device
-            .read_reg16_u16(VL53L4CD_IDENTIFICATION_MODEL_ID)?;
+            .read_reg16_u16(VL53L4CD_IDENTIFICATION_MODEL_ID)
+            .await?;
         if id != VL53L4CD_MODEL_ID {
             return Err(Error::DeviceNotFound);
         }
@@ -116,7 +143,10 @@ where
         // 1. Wait for boot
         let mut attempts = 0;
         loop {
-            let status = self.device.read_reg16_u8(VL53L4CD_FIRMWARE_SYSTEM_STATUS)?;
+            let status = self
+                .device
+                .read_reg16_u8(VL53L4CD_FIRMWARE_SYSTEM_STATUS)
+                .await?;
             if status == 0x03 {
                 break;
             }
@@ -124,55 +154,53 @@ where
             if attempts > POLLS_BEFORE_TIMEOUT {
                 return Err(Error::Timeout);
             }
-            delay.delay_ms(1);
+            delay.delay_ms(1).await;
         }
 
         // 2. Load default configuration. The first write follows the id and boot reads, so wait
         // first: register `0x2D` read back as 0 instead of ST's `0x12` after an immediate write
         // (see `WRITE_AFTER_READ_GAP_US`).
-        delay.delay_us(WRITE_AFTER_READ_GAP_US);
+        delay.delay_us(WRITE_AFTER_READ_GAP_US).await;
         for (i, &byte) in VL53L4CD_DEFAULT_CONFIGURATION.iter().enumerate() {
-            self.device.write_reg16_u8(0x2D + i as u16, byte)?;
+            self.device.write_reg16_u8(0x2D + i as u16, byte).await?;
         }
 
         // 3. Start VHV
-        self.device.write_reg16_u8(VL53L4CD_SYSTEM_START, 0x40)?;
+        self.device
+            .write_reg16_u8(VL53L4CD_SYSTEM_START, 0x40)
+            .await?;
 
         // 4. Wait for data ready
         attempts = 0;
         loop {
-            if self.data_ready()? {
+            if self.data_ready().await? {
                 break;
             }
             attempts += 1;
             if attempts > POLLS_BEFORE_TIMEOUT {
                 // Do not leave the sensor ranging when init fails. The stop follows reads, so
                 // wait first (see `WRITE_AFTER_READ_GAP_US`).
-                delay.delay_us(WRITE_AFTER_READ_GAP_US);
-                let _ = self.stop_ranging();
+                delay.delay_us(WRITE_AFTER_READ_GAP_US).await;
+                let _ = self.stop_ranging().await;
                 return Err(Error::Timeout);
             }
-            delay.delay_ms(1);
+            delay.delay_ms(1).await;
         }
 
-        self.clear_interrupt(delay)?;
-        self.stop_ranging()?;
+        self.clear_interrupt(delay).await?;
+        self.stop_ranging().await?;
 
         // 5. Apply specific settings
         self.device
-            .write_reg16_u8(VL53L4CD_VHV_CONFIG_TIMEOUT_MACROP_LOOP_BOUND, 0x09)?;
-        self.device.write_reg16_u8(0x000B, 0x00)?;
-        self.device.write_reg16_u16(0x0024, 0x0500)?;
+            .write_reg16_u8(VL53L4CD_VHV_CONFIG_TIMEOUT_MACROP_LOOP_BOUND, 0x09)
+            .await?;
+        self.device.write_reg16_u8(0x000B, 0x00).await?;
+        self.device.write_reg16_u16(0x0024, 0x0500).await?;
 
         // Arduino_Modulino calls `setRangeTiming(20, 0)` (20 ms budget, continuous) after init.
-        self.set_range_timing(20, 0, delay)?;
+        self.set_range_timing(20, 0, delay).await?;
 
         Ok(())
-    }
-
-    /// Get the I2C address.
-    pub fn address(&self) -> u8 {
-        self.device.address
     }
 
     /// Set the timing budget and the inter-measurement period, both in milliseconds.
@@ -190,13 +218,13 @@ where
     /// [`start_ranging`](Self::start_ranging) after changing the timing while ranging is stopped.
     ///
     /// The first write follows reads, so it waits 300 us first; `delay` provides that pause.
-    pub fn set_range_timing<D: DelayNs>(
+    pub async fn set_range_timing<D: DelayNs>(
         &mut self,
         timing_budget_ms: u32,
         inter_measurement_ms: u32,
         delay: &mut D,
     ) -> Result<(), E> {
-        let osc_frequency = self.device.read_reg16_u16(VL53L4CD_OSC_FREQ)?;
+        let osc_frequency = self.device.read_reg16_u16(VL53L4CD_OSC_FREQ).await?;
         if osc_frequency == 0 || !(10..=200).contains(&timing_budget_ms) {
             return Err(Error::InvalidParameter);
         }
@@ -213,7 +241,8 @@ where
             // Autonomous low-power mode
             let clock_pll = (self
                 .device
-                .read_reg16_u16(VL53L4CD_RESULT_OSC_CALIBRATE_VAL)?
+                .read_reg16_u16(VL53L4CD_RESULT_OSC_CALIBRATE_VAL)
+                .await?
                 & 0x03FF) as f32;
             inter_measurement = (1.055f32 * inter_measurement_ms as f32 * clock_pll) as u32;
             timing_budget_us -= 4300;
@@ -225,9 +254,10 @@ where
         // The reads above come first, so this write follows a read and waits (see
         // `WRITE_AFTER_READ_GAP_US`; bench: `0x006C` kept ST's table value after an immediate
         // write). The two range registers below follow a write and are not affected.
-        delay.delay_us(WRITE_AFTER_READ_GAP_US);
+        delay.delay_us(WRITE_AFTER_READ_GAP_US).await;
         self.device
-            .write_reg16_u32(VL53L4CD_INTERMEASUREMENT_MS, inter_measurement)?;
+            .write_reg16_u32(VL53L4CD_INTERMEASUREMENT_MS, inter_measurement)
+            .await?;
 
         let timing_budget_us = timing_budget_us << 12;
         // `x` is 16 for range config A and 12 for B, as in the ST driver.
@@ -243,9 +273,11 @@ where
             (ms_byte << 8) + (ls_byte & 0xFF) as u16
         };
         self.device
-            .write_reg16_u16(VL53L4CD_RANGE_CONFIG_A, range_config(16))?;
+            .write_reg16_u16(VL53L4CD_RANGE_CONFIG_A, range_config(16))
+            .await?;
         self.device
-            .write_reg16_u16(VL53L4CD_RANGE_CONFIG_B, range_config(12))?;
+            .write_reg16_u16(VL53L4CD_RANGE_CONFIG_B, range_config(12))
+            .await?;
         Ok(())
     }
 
@@ -256,10 +288,11 @@ where
     /// otherwise. Unlike the ST driver it does not wait for the first measurement: poll
     /// [`data_ready`](Self::data_ready). The start byte follows a read, so it waits 300 us first;
     /// `delay` provides that pause.
-    pub fn start_ranging<D: DelayNs>(&mut self, delay: &mut D) -> Result<(), E> {
+    pub async fn start_ranging<D: DelayNs>(&mut self, delay: &mut D) -> Result<(), E> {
         let mut period = [0u8; 4];
         self.device
-            .write_read(&VL53L4CD_INTERMEASUREMENT_MS.to_be_bytes(), &mut period)?;
+            .write_read(&VL53L4CD_INTERMEASUREMENT_MS.to_be_bytes(), &mut period)
+            .await?;
         let start = if u32::from_be_bytes(period) == 0 {
             0x21
         } else {
@@ -267,23 +300,31 @@ where
         };
         // The start byte follows the read of `0x006C`; after an immediate write the sensor stayed
         // idle (see `WRITE_AFTER_READ_GAP_US`).
-        delay.delay_us(WRITE_AFTER_READ_GAP_US);
-        self.device.write_reg16_u8(VL53L4CD_SYSTEM_START, start)?;
+        delay.delay_us(WRITE_AFTER_READ_GAP_US).await;
+        self.device
+            .write_reg16_u8(VL53L4CD_SYSTEM_START, start)
+            .await?;
         Ok(())
     }
 
     /// Stop ranging.
     ///
     /// If this follows a read, wait about 300 us first (see the note on `clear_interrupt`).
-    pub fn stop_ranging(&mut self) -> Result<(), E> {
-        self.device.write_reg16_u8(VL53L4CD_SYSTEM_START, 0x00)?;
+    pub async fn stop_ranging(&mut self) -> Result<(), E> {
+        self.device
+            .write_reg16_u8(VL53L4CD_SYSTEM_START, 0x00)
+            .await?;
         Ok(())
     }
 
     /// Check if new data is ready.
-    pub fn data_ready(&mut self) -> Result<bool, E> {
-        let polarity = (self.device.read_reg16_u8(VL53L4CD_GPIO_HV_MUX_CTRL)? & 0x10) >> 4;
-        let status = self.device.read_reg16_u8(VL53L4CD_GPIO_TIO_HV_STATUS)? & 0x01;
+    pub async fn data_ready(&mut self) -> Result<bool, E> {
+        let polarity = (self.device.read_reg16_u8(VL53L4CD_GPIO_HV_MUX_CTRL).await? & 0x10) >> 4;
+        let status = self
+            .device
+            .read_reg16_u8(VL53L4CD_GPIO_TIO_HV_STATUS)
+            .await?
+            & 0x01;
         Ok(status != polarity)
     }
 
@@ -292,10 +333,11 @@ where
     /// It usually follows reads, so it waits 300 us first; `delay` provides that pause. Without
     /// it `data_ready` stayed true after `read_distance` in 200 of 200 tries on `rp235x-hal`
     /// (see `WRITE_AFTER_READ_GAP_US`).
-    pub fn clear_interrupt<D: DelayNs>(&mut self, delay: &mut D) -> Result<(), E> {
-        delay.delay_us(WRITE_AFTER_READ_GAP_US);
+    pub async fn clear_interrupt<D: DelayNs>(&mut self, delay: &mut D) -> Result<(), E> {
+        delay.delay_us(WRITE_AFTER_READ_GAP_US).await;
         self.device
-            .write_reg16_u8(VL53L4CD_SYSTEM_INTERRUPT_CLEAR, 0x01)?;
+            .write_reg16_u8(VL53L4CD_SYSTEM_INTERRUPT_CLEAR, 0x01)
+            .await?;
         Ok(())
     }
 
@@ -311,13 +353,18 @@ where
     /// Use [`read_range_status`](Self::read_range_status) to see why a reading was rejected.
     /// The interrupt is cleared in every case, after a 300 us pause (see
     /// [`clear_interrupt`](Self::clear_interrupt)).
-    pub fn read_distance<D: DelayNs>(&mut self, delay: &mut D) -> Result<Option<u16>, E> {
-        let status = self.device.read_reg16_u8(VL53L4CD_RESULT_RANGE_STATUS)? & 0x1F;
-        let spad_nb = self.device.read_reg16_u16(VL53L4CD_RESULT_SPAD_NB)?;
+    pub async fn read_distance<D: DelayNs>(&mut self, delay: &mut D) -> Result<Option<u16>, E> {
+        let status = self
+            .device
+            .read_reg16_u8(VL53L4CD_RESULT_RANGE_STATUS)
+            .await?
+            & 0x1F;
+        let spad_nb = self.device.read_reg16_u16(VL53L4CD_RESULT_SPAD_NB).await?;
         let distance = self
             .device
-            .read_reg16_u16(VL53L4CD_RESULT_FINAL_CROSSTALK_CORRECTED_RANGE_MM_SD0)?;
-        self.clear_interrupt(delay)?;
+            .read_reg16_u16(VL53L4CD_RESULT_FINAL_CROSSTALK_CORRECTED_RANGE_MM_SD0)
+            .await?;
+        self.clear_interrupt(delay).await?;
 
         if status != VL53L4CD_RANGE_VALID_RAW || spad_nb / 256 == 0 {
             return Ok(None);
@@ -329,13 +376,11 @@ where
     ///
     /// This is the register value, not the mapped status from the ST API. A valid range
     /// reads as 9 here (status 0 after the API's translation table).
-    pub fn read_range_status(&mut self) -> Result<u8, E> {
-        let status = self.device.read_reg16_u8(VL53L4CD_RESULT_RANGE_STATUS)?;
+    pub async fn read_range_status(&mut self) -> Result<u8, E> {
+        let status = self
+            .device
+            .read_reg16_u8(VL53L4CD_RESULT_RANGE_STATUS)
+            .await?;
         Ok(status & 0x1F)
-    }
-
-    /// Release the I2C bus.
-    pub fn release(self) -> I2C {
-        self.device.release()
     }
 }

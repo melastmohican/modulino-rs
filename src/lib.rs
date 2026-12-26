@@ -50,7 +50,6 @@
 mod buttons;
 mod buzzer;
 mod color;
-#[cfg(feature = "blocking")]
 mod distance;
 mod error;
 #[cfg(feature = "blocking")]
@@ -74,7 +73,6 @@ mod vibro;
 pub use buttons::{ButtonLed, ButtonState, Buttons};
 pub use buzzer::{Buzzer, Note};
 pub use color::Color;
-#[cfg(feature = "blocking")]
 pub use distance::Distance;
 pub use error::{Error, Result};
 #[cfg(feature = "blocking")]
