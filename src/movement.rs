@@ -169,28 +169,48 @@ where
     /// Gyroscope 104 Hz at 2000 dps, accelerometer 104 Hz at +-4 g. No software reset is
     /// issued, matching Arduino_LSM6DSOX `begin()`.
     ///
-    /// Unlike the Arduino library, every register is read back after it is written and the
-    /// write is repeated if the value did not stick. On `rp235x-hal` the first write after the
-    /// `WHO_AM_I` read is silently dropped, which left the gyroscope switched off (all zeros).
+    /// Unlike the Arduino library, every register is written twice back to back, and then all
+    /// four are read back; a register that did not take the value is written again. On
+    /// `rp235x-hal` at 100 kHz a write that follows a read is silently dropped (bench, 26 Dec
+    /// 2026: with the registers cleared first, a write-then-read-back loop landed all four
+    /// registers in 0 of 30 runs, writing each twice landed them in 30 of 30), which left the
+    /// gyroscope switched off (all zeros) or made `new` fail with [`Error::DataError`].
     async fn init(&mut self) -> Result<(), E> {
-        self.write_verified(LSM6DSOX_CTRL2_G, GYRO_CONFIG).await?;
-        self.write_verified(LSM6DSOX_CTRL1_XL, ACCEL_CONFIG).await?;
-        self.write_verified(LSM6DSOX_CTRL7_G, CTRL7_G_CONFIG)
-            .await?;
-        self.write_verified(LSM6DSOX_CTRL8_XL, CTRL8_XL_CONFIG)
-            .await?;
+        let config = [
+            (LSM6DSOX_CTRL2_G, GYRO_CONFIG),
+            (LSM6DSOX_CTRL1_XL, ACCEL_CONFIG),
+            (LSM6DSOX_CTRL7_G, CTRL7_G_CONFIG),
+            (LSM6DSOX_CTRL8_XL, CTRL8_XL_CONFIG),
+        ];
+        for (reg, value) in config {
+            self.write_twice(reg, value).await?;
+        }
+        for (reg, value) in config {
+            self.verify(reg, value).await?;
+        }
         Ok(())
     }
 
-    /// Write a configuration register and read it back, up to `WRITE_ATTEMPTS` times.
+    /// Write a register twice back to back. The second write follows a write, not a read.
+    async fn write_twice(&mut self, reg: u8, value: u8) -> Result<(), E> {
+        self.device.write_reg(reg, value).await?;
+        self.device.write_reg(reg, value).await?;
+        Ok(())
+    }
+
+    /// Read a configuration register back; if it differs, write it again, up to
+    /// `WRITE_ATTEMPTS` times.
     ///
     /// Returns [`Error::DataError`] if the register never reads back the written value.
-    async fn write_verified(&mut self, reg: u8, value: u8) -> Result<(), E> {
+    async fn verify(&mut self, reg: u8, value: u8) -> Result<(), E> {
         for _ in 0..WRITE_ATTEMPTS {
-            self.device.write_reg(reg, value).await?;
             if self.device.read_reg(reg).await? == value {
                 return Ok(());
             }
+            self.write_twice(reg, value).await?;
+        }
+        if self.device.read_reg(reg).await? == value {
+            return Ok(());
         }
         Err(Error::DataError)
     }

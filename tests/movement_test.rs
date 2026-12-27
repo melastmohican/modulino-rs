@@ -3,13 +3,18 @@ mod support;
 use embedded_hal_mock::eh1::i2c::{Mock as I2cMock, Transaction as I2cTransaction};
 use modulino::{Error, Movement};
 
-/// Register writes of Arduino_LSM6DSOX `begin()`, in order (LSM6DSOX.cpp:88-98), each followed
-/// by a read-back of the same register.
+const CONFIG: [(u8, u8); 4] = [(0x11, 0x4C), (0x10, 0x4A), (0x16, 0x00), (0x17, 0x09)];
+
+/// Register writes of Arduino_LSM6DSOX `begin()`, in order (LSM6DSOX.cpp:88-98), each written
+/// twice back to back (a write after a read is lost on rp235x-hal), then all four read back.
 fn init_transactions(addr: u8, who_am_i: u8) -> Vec<I2cTransaction> {
     let mut t = vec![I2cTransaction::write_read(addr, vec![0x0F], vec![who_am_i])];
-    for (reg, val) in [(0x11, 0x4C), (0x10, 0x4A), (0x16, 0x00), (0x17, 0x09)] {
+    for (reg, val) in CONFIG {
         // CTRL2_G 104 Hz 2000 dps, CTRL1_XL 104 Hz 4 g, CTRL7_G, CTRL8_XL
         t.push(I2cTransaction::write(addr, vec![reg, val]));
+        t.push(I2cTransaction::write(addr, vec![reg, val]));
+    }
+    for (reg, val) in CONFIG {
         t.push(I2cTransaction::write_read(addr, vec![reg], vec![val]));
     }
     t
@@ -146,19 +151,24 @@ modulino_test!(
     async(not(feature = "blocking"), keep_self)
 )]
 async fn movement_init_retries_a_dropped_write() {
-    // rp235x-hal dropped the first write after WHO_AM_I: CTRL2_G read back 0x00, then stuck.
+    // A register that reads back wrong is written twice again and read once more.
     let addr = 0x6A;
-    let mut expectations = vec![
-        I2cTransaction::write_read(addr, vec![0x0F], vec![0x6C]),
+    let mut expectations = init_transactions(addr, 0x6C);
+    // Replace the read-back of CTRL2_G (the first one) with a miss, then a retry that sticks.
+    let first_read = 1 + 2 * CONFIG.len();
+    expectations[first_read] = I2cTransaction::write_read(addr, vec![0x11], vec![0x00]);
+    expectations.insert(
+        first_read + 1,
         I2cTransaction::write(addr, vec![0x11, 0x4C]),
-        I2cTransaction::write_read(addr, vec![0x11], vec![0x00]),
+    );
+    expectations.insert(
+        first_read + 2,
         I2cTransaction::write(addr, vec![0x11, 0x4C]),
+    );
+    expectations.insert(
+        first_read + 3,
         I2cTransaction::write_read(addr, vec![0x11], vec![0x4C]),
-    ];
-    for (reg, val) in [(0x10, 0x4A), (0x16, 0x00), (0x17, 0x09)] {
-        expectations.push(I2cTransaction::write(addr, vec![reg, val]));
-        expectations.push(I2cTransaction::write_read(addr, vec![reg], vec![val]));
-    }
+    );
     let movement = Movement::new(I2cMock::new(&expectations)).await.unwrap();
     movement.release().done();
 }
@@ -175,7 +185,15 @@ modulino_test!(
 async fn movement_init_fails_when_write_never_sticks() {
     let addr = 0x6A;
     let mut expectations = vec![I2cTransaction::write_read(addr, vec![0x0F], vec![0x6C])];
+    for (reg, val) in CONFIG {
+        expectations.push(I2cTransaction::write(addr, vec![reg, val]));
+        expectations.push(I2cTransaction::write(addr, vec![reg, val]));
+    }
+    // CTRL2_G reads back 0x00 every time: the first read, then 3 retries (two writes and a
+    // read each).
+    expectations.push(I2cTransaction::write_read(addr, vec![0x11], vec![0x00]));
     for _ in 0..3 {
+        expectations.push(I2cTransaction::write(addr, vec![0x11, 0x4C]));
         expectations.push(I2cTransaction::write(addr, vec![0x11, 0x4C]));
         expectations.push(I2cTransaction::write_read(addr, vec![0x11], vec![0x00]));
     }
