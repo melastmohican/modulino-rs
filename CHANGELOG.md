@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-26
+
 ### Fixed
 - `Movement::new` failed with `Error::DataError` on a freshly powered board on `rp235x-hal` (also in 0.4.0 and 0.5.0). Every configuration write followed a read, and a write that starts less than about 100 us after a read is dropped without an error at 100 kHz, so the retries failed the same way. `init` now writes each register twice back to back and then reads all four back, rewriting any that did not stick. Bench, 26 Dec 2026, registers cleared first: the old sequence landed all four registers in 0 of 30 runs, writing each twice in 30 of 30. No API change.
 
@@ -114,7 +116,8 @@ Checked against the C++ source, then on a Raspberry Pi Pico 2 (`rp235x-hal`) for
 - `defmt` feature for embedded debugging support
 - Comprehensive documentation and examples
 
-[Unreleased]: https://github.com/melastmohican/modulino-rs/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/melastmohican/modulino-rs/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/melastmohican/modulino-rs/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/melastmohican/modulino-rs/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/melastmohican/modulino-rs/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/melastmohican/modulino-rs/compare/v0.2.0...v0.3.0
