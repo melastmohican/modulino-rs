@@ -6,6 +6,8 @@
 
 A hardware-agnostic, `no_std` Rust driver for Arduino Modulino breakout boards.
 
+![The Modulino boards this crate is tested on: Knob, Buttons, Buzzer, Vibro, Pixels, Movement, Distance, Light, LED Matrix, Joystick, Latch Relay, Hub, Motors and two Thermo boards](docs/images/modulinos.jpg)
+
 ## Overview
 
 This crate provides drivers for the Arduino Modulino family of breakout boards, designed to work with any microcontroller that implements the `embedded-hal` 1.0 I2C traits.
